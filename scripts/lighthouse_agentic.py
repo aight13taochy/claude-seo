@@ -8,8 +8,8 @@ the Lighthouse report renderer computes it.
 
 The category uses ``categoryScoreDisplayMode: "fraction"``: the report shows
 "X of N passed", not a 0-100 score. The fraction below reproduces
-``ReportUtils.calculateCategoryFraction`` from Lighthouse 13.5.0
-(report/renderer/report-utils.js):
+``ReportUtils.calculateCategoryFraction`` from Lighthouse 13.8.0
+(report/renderer/report-utils.js, unchanged since 13.5.0):
 
 - ``notApplicable``, ``manual`` and hidden-group audits are skipped.
 - ``informative`` audits are never counted; a failing one only raises
@@ -17,14 +17,14 @@ The category uses ``categoryScoreDisplayMode: "fraction"``: the report shows
 - Every other audit (``binary``, ``numeric``, ``error``) counts toward N and
   passes when its score is at least 0.9.
 
-Category audits in Lighthouse 13.5.0 (core/config/default-config.js):
+Category audits in Lighthouse 13.8.0 (core/config/default-config.js):
 ``agent-accessibility-tree``, ``webmcp-form-coverage``,
 ``webmcp-registered-tools``, ``webmcp-schema-validity``,
 ``cumulative-layout-shift``, ``llms-txt``, ``ard-schema``. The script never
 assumes that list: it reads ``auditRefs`` from the result, so a renamed or new
 audit is reported rather than dropped.
 
-Source-verified behaviour the explanations rely on (Lighthouse 13.5.0):
+Source-verified behaviour the explanations rely on (Lighthouse 13.8.0):
 
 - ``webmcp-form-coverage`` is informative while any form lacks both
   ``toolname`` and ``tooldescription``, and becomes a counted binary pass once
@@ -32,11 +32,15 @@ Source-verified behaviour the explanations rely on (Lighthouse 13.5.0):
 - ``webmcp-registered-tools`` is always informative (never counted).
 - ``webmcp-schema-validity`` is N/A without WebMCP support, or when no tools
   and no schema issues exist.
-- ``llms-txt`` is N/A on a 4xx, fails on a 5xx or fetch error, and otherwise
-  needs an H1, at least one Markdown link, and 50 or more characters.
-- ``ard-schema`` is N/A unless an ``ai-catalog.json`` is signalled
-  (robots.txt ``Agentmap:``, ``<link rel="ai-catalog">``, an HTTP ``Link``
-  header) or ``/.well-known/ai-catalog.json`` answers 200.
+- ``llms-txt`` is N/A on a 4xx other than 429, fails on a 429, a 5xx, a
+  body-less response or a fetch error, fails an HTML page (13.8.0: a body that
+  starts like an HTML document, or an HTML start tag served as text/html), and
+  otherwise needs an H1, at least one Markdown link, and 50 or more characters.
+- ``ard-schema`` tries explicit ARD signals first (robots.txt ``Agentmap:``,
+  ``<link rel="ard">``, an HTTP ``Link`` header), then
+  ``/.well-known/ard.json``. Only the first link of each kind is fetched. The predecessor ``ai-catalog`` locations are read
+  last and only score 0.9. A 4xx with no explicit signal is N/A; a 5xx or
+  failed fetch is a failure.
 
 CLI
 ===
@@ -50,7 +54,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from typing import Optional
 
 _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -60,7 +69,14 @@ if _SCRIPTS_DIR not in sys.path:
 CATEGORY_ID = "agentic-browsing"
 PSI_ENDPOINT = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed"
 PASS_MIN_SCORE = 0.9  # RATINGS.PASS.minScore in the Lighthouse report renderer
-VERIFIED_LIGHTHOUSE = "13.5.0"
+# The release whose source the notes and the agentic_check.py ports were checked
+# against (npm package, read 2026-12-12).
+VERIFIED_LIGHTHOUSE = "13.8.0"
+# The exact version ``--local`` runs. Kept as its own literal so that moving the
+# pin is a visible change, never a side effect of re-verifying the notes.
+LOCAL_LIGHTHOUSE_PIN = "13.8.0"
+MIN_NODE_MAJOR = 22
+_CATEGORY_TOKEN_RE = re.compile(r"^[a-z0-9-]+$")
 
 AUDIT_NOTES = {
     "agent-accessibility-tree": (
@@ -86,11 +102,14 @@ AUDIT_NOTES = {
     ),
     "llms-txt": (
         "Binary. /llms.txt needs an H1, one Markdown link, and 50+ characters. "
-        "A 4xx makes it N/A; a 5xx or fetch error fails it."
+        "A 4xx other than 429 makes it N/A; a 429, 5xx, body-less response, "
+        "fetch error or an HTML page (a soft 404 or bot challenge) fails it."
     ),
     "ard-schema": (
-        "Validates ai-catalog.json (Agentic Resource Discovery). N/A unless a "
-        "catalog is signalled or /.well-known/ai-catalog.json returns 200."
+        "Validates the Agentic Resource Discovery manifest. Explicit ARD "
+        "signals are tried first (only the first link of each kind), then "
+        "/.well-known/ard.json; the legacy ai-catalog locations and failed "
+        "signals only score 0.9. A 4xx with no signal is N/A."
     ),
 }
 
@@ -273,9 +292,14 @@ def denominator_paths(rows: list) -> list:
     return paths
 
 
-def summarize(lhr: dict, source: str) -> dict:
+def summarize(
+    lhr: dict, source: str, *, categories: Optional[list[str]] = None
+) -> dict:
     """Return the full structured report for one Lighthouse result."""
-    fraction = calculate_fraction(lhr)
+    requested_cats = categories or [CATEGORY_ID]
+    want_agentic = CATEGORY_ID in requested_cats
+    other_cats = [cid for cid in requested_cats if cid != CATEGORY_ID]
+    fraction = calculate_fraction(lhr) if want_agentic else {"available": False}
     result = {
         "source": source,
         "requested_url": lhr.get("requestedUrl"),
@@ -287,6 +311,33 @@ def summarize(lhr: dict, source: str) -> dict:
         "fraction": fraction,
         "error": None,
     }
+    lhr_categories = lhr.get("categories") or {}
+    if other_cats:
+        cat_scores = {}
+        for cid in other_cats:
+            cat = lhr_categories.get(cid)
+            if isinstance(cat, dict):
+                cat_scores[cid] = {
+                    "title": cat.get("title"),
+                    "score": cat.get("score"),
+                }
+        result["categories"] = cat_scores
+
+    runtime_error = lhr.get("runtimeError")
+    if isinstance(runtime_error, dict):
+        code = runtime_error.get("code")
+        if code not in (None, "", "NO_ERROR"):
+            message = str(runtime_error.get("message") or "").strip()
+            result["error"] = f"{code}: {message}" if message else str(code)
+            return result
+
+    if not want_agentic:
+        if not result.get("categories"):
+            result["error"] = (
+                "None of the requested Lighthouse categories were present in this result: "
+                + ", ".join(requested_cats)
+            )
+        return result
     if not fraction.get("available"):
         result["error"] = ("No agentic-browsing category in this result. Lighthouse "
                            "13.2+ is required; rerun with the category enabled.")
@@ -358,6 +409,149 @@ def run_psi(url: str, strategy: str, api_key: Optional[str], timeout: int = 180)
     return extract_lhr(data)
 
 
+def _parse_categories(raw: str) -> list[str]:
+    """Validate and split a comma-separated list of Lighthouse category IDs."""
+    cats = [part.strip().lower() for part in (raw or "").split(",") if part.strip()]
+    if not cats:
+        raise ValueError("--categories must name at least one Lighthouse category.")
+    for cat in cats:
+        if not _CATEGORY_TOKEN_RE.match(cat):
+            raise ValueError(f"Invalid Lighthouse category name: {cat!r}")
+    return cats
+
+
+def _check_node() -> Optional[str]:
+    """Return None when Node 22+ and npx are available, else an error message."""
+    npx = shutil.which("npx")
+    node = shutil.which("node")
+    if not npx or not node:
+        return (
+            f"node/npx not found on PATH. Install Node.js {MIN_NODE_MAJOR}+ "
+            "(https://nodejs.org) to use --local mode."
+        )
+    try:
+        proc = subprocess.run(
+            [node, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"Could not check Node.js version: {exc}"
+    raw = (proc.stdout or "").strip().lstrip("vV")
+    major_str = raw.split(".", 1)[0]
+    if proc.returncode != 0 or not major_str.isdigit():
+        return (
+            f"Could not determine Node.js version (got {proc.stdout!r}). "
+            f"Install Node.js {MIN_NODE_MAJOR}+ (https://nodejs.org)."
+        )
+    if int(major_str) < MIN_NODE_MAJOR:
+        return (
+            f"Node.js {MIN_NODE_MAJOR}+ is required for Lighthouse {LOCAL_LIGHTHOUSE_PIN} "
+            f"(found v{raw}). Upgrade Node.js (https://nodejs.org)."
+        )
+    return None
+
+
+def build_local_cmd(
+    url: str,
+    *,
+    strategy: str,
+    categories: list[str],
+    proxy_url: str,
+    output_path: str,
+) -> list[str]:
+    """Build the pinned local Lighthouse argv with guarded Chromium proxy flags."""
+    from browser_proxy import chromium_sandbox_enabled
+
+    chrome_flags = [
+        "--headless=new",
+        f"--proxy-server={proxy_url}",
+        "--proxy-bypass-list=<-loopback>",
+        "--disable-quic",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    ]
+    if not chromium_sandbox_enabled():
+        chrome_flags.append("--no-sandbox")
+
+    cmd = [
+        shutil.which("npx") or "npx",
+        "--yes",
+        f"lighthouse@{LOCAL_LIGHTHOUSE_PIN}",
+        url,
+        f"--only-categories={','.join(categories)}",
+        "--output=json",
+        f"--output-path={output_path}",
+        "--quiet",
+        f"--chrome-flags={' '.join(chrome_flags)}",
+    ]
+    if strategy == "desktop":
+        cmd.append("--preset=desktop")
+    return cmd
+
+
+def run_local(
+    url: str,
+    strategy: str = "mobile",
+    *,
+    categories: Optional[list[str]] = None,
+    timeout: int = 180,
+) -> dict:
+    """Run pinned local Lighthouse behind the SSRF egress guard and return the LHR."""
+    from browser_proxy import guarded_proxy
+    from url_safety import URLSafetyError, validate_url_strict
+
+    try:
+        validated_url, _ = validate_url_strict(url)
+    except URLSafetyError as exc:
+        raise ValueError(f"url_safety: {exc}") from None
+
+    node_err = _check_node()
+    if node_err:
+        raise RuntimeError(node_err)
+
+    selected_categories = categories or [CATEGORY_ID]
+    with tempfile.TemporaryDirectory(prefix="claude-seo-lighthouse-") as tmpdir:
+        out_path = Path(tmpdir) / "lhr.json"
+        with guarded_proxy() as proxy_url:
+            cmd = build_local_cmd(
+                validated_url,
+                strategy=strategy,
+                categories=selected_categories,
+                proxy_url=proxy_url,
+                output_path=str(out_path),
+            )
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(f"Local Lighthouse timed out after {timeout}s.") from None
+            except FileNotFoundError as exc:
+                raise RuntimeError(f"npx invocation failed: {exc}") from None
+
+        if not out_path.is_file():
+            detail = (proc.stderr or proc.stdout or "").strip()[-400:]
+            raise RuntimeError(
+                f"Local Lighthouse exited with code {proc.returncode} without writing JSON"
+                + (f": {detail}" if detail else ".")
+            )
+        try:
+            data = json.loads(out_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError) as exc:
+            raise RuntimeError(f"Local Lighthouse returned invalid JSON: {exc}") from None
+        return extract_lhr(data)
+
+
 def _print_text(report: dict) -> None:
     print(f"URL: {report.get('final_url') or report.get('requested_url')}")
     print(f"Lighthouse {report.get('lighthouse_version')} "
@@ -365,7 +559,15 @@ def _print_text(report: dict) -> None:
     if report.get("error"):
         print(f"Error: {report['error']}")
         return
-    frac = report["fraction"]
+    if report.get("categories"):
+        print("Categories:")
+        for cid, info in report["categories"].items():
+            score = info.get("score")
+            pct = f"{round(score * 100)}/100" if isinstance(score, (int, float)) else "N/A"
+            print(f"  {cid}: {pct}")
+    frac = report.get("fraction") or {}
+    if not frac.get("available"):
+        return
     print(f"Agentic Browsing: {frac['display']} passed "
           f"({frac['informative']} informative, not counted)")
     for row in report.get("audits", []):
@@ -378,15 +580,40 @@ def _print_text(report: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Lighthouse Agentic Browsing reader")
-    parser.add_argument("url", nargs="?", help="URL to test through PSI")
+    parser.add_argument("url", nargs="?", help="URL to test through PSI or --local")
     parser.add_argument("--from-json", help="Read a saved Lighthouse or PSI JSON file instead")
     parser.add_argument("--strategy", choices=["mobile", "desktop", "both"], default="mobile")
-    parser.add_argument("--api-key", help="Google API key (overrides config/env)")
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help=f"Run pinned local Lighthouse ({LOCAL_LIGHTHOUSE_PIN}) behind the SSRF egress guard",
+    )
+    parser.add_argument(
+        "--categories",
+        default=CATEGORY_ID,
+        help=f"Comma-separated Lighthouse categories for --local mode (default: {CATEGORY_ID})",
+    )
+    parser.add_argument(
+        "--api-key",
+        help="Google API key (deprecated on CLI argv; prefer GOOGLE_API_KEY or --api-key-stdin)",
+    )
+    parser.add_argument(
+        "--api-key-stdin",
+        action="store_true",
+        help="Read Google API key from stdin (avoids exposing key in process list)",
+    )
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args()
 
     if not args.url and not args.from_json:
         parser.error("give a URL or --from-json")
+    if args.api_key and args.api_key_stdin:
+        parser.error("use either --api-key or --api-key-stdin, not both")
+
+    try:
+        categories = _parse_categories(args.categories)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     reports = []
     if args.from_json:
@@ -397,10 +624,30 @@ def main() -> None:
             parser.exit(1, f"Could not read {args.from_json}: {exc}\n")
         if not isinstance(data, dict):
             parser.exit(1, f"{args.from_json} is not a Lighthouse or PSI JSON object\n")
-        reports.append(summarize(extract_lhr(data), "file"))
+        reports.append(summarize(extract_lhr(data), "file", categories=categories))
+    elif args.local:
+        strategies = ["mobile", "desktop"] if args.strategy == "both" else [args.strategy]
+        for strategy in strategies:
+            try:
+                lhr = run_local(args.url, strategy, categories=categories)
+                reports.append(summarize(lhr, f"local-{strategy}", categories=categories))
+            except (RuntimeError, ValueError) as exc:
+                reports.append({"source": f"local-{strategy}", "requested_url": args.url,
+                                "error": str(exc)})
     else:
         from google_auth import get_api_key
-        api_key = args.api_key or get_api_key()
+        cli_key: Optional[str] = None
+        if args.api_key_stdin:
+            cli_key = sys.stdin.readline().strip() or None
+        elif args.api_key:
+            print(
+                "Warning: --api-key on the command line is deprecated and visible in "
+                "process listings; prefer GOOGLE_API_KEY, ~/.config/claude-seo/google-api.json, "
+                "or --api-key-stdin.",
+                file=sys.stderr,
+            )
+            cli_key = args.api_key
+        api_key = cli_key or get_api_key()
         strategies = ["mobile", "desktop"] if args.strategy == "both" else [args.strategy]
         for strategy in strategies:
             try:
