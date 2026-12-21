@@ -437,7 +437,7 @@ Maps intelligence: geo-grid rank tracking, GBP profile audits, review intelligen
 
 ### `/seo backlinks <url>`
 
-Backlink profile analysis with a 3-tier data cascade: free (Common Crawl + verification), free with signup (Moz, Bing Webmaster Tools), paid (DataForSEO).
+Backlink profile analysis with a 3-tier data cascade: free (Common Crawl + verification), free with signup (Bing Webmaster Tools), paid (DataForSEO).
 
 **Examples:**
 ```
@@ -450,7 +450,7 @@ Backlink profile analysis with a 3-tier data cascade: free (Common Crawl + verif
 ```
 
 **What it analyzes:**
-- Domain Authority and Page Authority (Moz)
+- Domain rank and authority distribution (DataForSEO)
 - Referring domain count and growth
 - Anchor text distribution (branded, exact, partial, naked URL)
 - Toxic / spammy backlink detection
@@ -746,18 +746,6 @@ LLM-powered scraping and extraction via ScrapeGraphAI's hosted MCP server (exten
 
 ---
 
-### `/seo ahrefs [command] <url|topic>`
-
-Ahrefs API metrics (extension). **Prerequisites:** Ahrefs extension installed (`./extensions/ahrefs/install.sh`).
-```
-/seo ahrefs metrics <url>       # DR/UR, referring-domain count, organic traffic estimate
-/seo ahrefs backlinks <url>     # Top referring domains, anchor distribution, follow/nofollow ratio
-/seo ahrefs organic <url>       # Organic keywords, ranking distribution, traffic by country
-/seo ahrefs content <topic>     # Content Explorer top results, social shares, referring domains
-```
-
----
-
 ### `/seo bing [command]`
 
 Bing Webmaster Tools + IndexNow (extension). The `seo-bing` skill ships with the plugin. **Prerequisites:** keys stored once with `./extensions/bing-webmaster/install.sh` (or `install.ps1`).
@@ -808,30 +796,6 @@ Use as a GA4 alternative or supplement when the site already sends `$pageview` e
 
 Options: days (default 28) and limit (default 50). The audit orchestrator
 spawns the `seo-posthog` agent automatically when the MCP is connected.
-
----
-
-### `/seo profound [command] <brand>`
-
-LLM brand-citation tracking via Profound (extension). **Prerequisites:** Profound extension installed.
-```
-/seo profound citations <brand>     # Citation rate per LLM + 30-day trend
-/seo profound prompts <brand>       # Top prompts that surface (or miss) the brand
-/seo profound competitors <brand>   # Brands cited alongside yours for the same prompts
-/seo profound alerts <brand>        # Spike/drop alerts vs 7-day baseline
-```
-
----
-
-### `/seo seranking [command] <brand|keyword|url>`
-
-AI-visibility + SERP via SE Ranking (extension). **Prerequisites:** SE Ranking extension installed.
-```
-/seo seranking ai-visibility <brand>   # Share-of-voice across ChatGPT/Gemini/Perplexity/AI Overviews/AI Mode
-/seo seranking serp <keyword>          # Top 100 organic positions + SERP features
-/seo seranking backlinks <url>         # Backlink profile (free-tier alternative to Ahrefs/DataForSEO)
-/seo seranking competitors <url>       # Top 10 organic competitors + shared-keyword gaps
-```
 
 ---
 
@@ -891,9 +855,6 @@ Uncapped, sitemap-complete crawl of a Shopify store you administer, signed with 
 | `/seo image-gen [use-case] <desc>` | AI image generation (extension) |
 | `/seo firecrawl [command] <url>` | Full-site crawling (extension) |
 | `/seo scrapegraphai [command] <url\|query>` | LLM-powered scraping, extraction, search, and crawling (extension) |
-| `/seo ahrefs [command] <url>` | Backlinks, organic keywords, and content data via the official Ahrefs MCP (extension) |
-| `/seo seranking [command]` | AI Share-of-Voice across ChatGPT, Gemini, Perplexity, AI Overviews, AI Mode (extension) |
-| `/seo profound [command]` | LLM citation tracking with time-series data (extension) |
 | `/seo bing [command] <url>` | Bing Webmaster Tools + IndexNow URL submission (extension) |
 | `/seo matomo [command] [args]` | Matomo Reporting API: GA4 alternative or complement (extension) |
 | `/seo posthog [command]` | PostHog via MCP: GA4 alternative or complement (extension) |

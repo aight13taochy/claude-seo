@@ -125,6 +125,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     to its timeout; `scripts/bing_webmaster.py` imports `validate_url` from
     `url_safety`; `.github/workflows/windows-smoke.yml` still tests a pull
     request's own repository on a fork.
+- Merge of 2026-12-21 (upstream 3.0.0): the fork keeps its ScrapeGraphAI
+  extension, so `tests/test_data_provider_exclusivity.py` lists `scrapegraphai`
+  among the expected extensions (9 in all, 5 with an MCP server). The
+  Ahrefs, SE Ranking and Profound extensions and `moz_api.py` go, as upstream
+  removed them. `docs/archive/` dated snapshots are skipped by that test's
+  doc scan and by `consistency_check.py`'s dead-script check, as they already
+  were by the style gates.
 
 ### Deprecated
 
@@ -246,6 +253,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   citation check and takes upstream's script-coverage note on top; a
   "Per Gartner." or "according to a Stanford study" attribution now counts
   as a citation (upstream's reading), "according to a survey" still does not.
+
+### Changed
+
+- DataForSEO cost estimates follow two announced price changes by date (UTC). From 2026-12-21
+  every Google Organic task includes one extra results page (10 results: $0.002 to $0.004 Live).
+  From 2027-01-13 AI Keyword Search Volume costs $0.02 plus $0.0002 per keyword.
+- The documented DataForSEO rate limit is now 10,000 calls per minute instead of 2,000.
+- seo-cockpit 0.3.5: its `seo-cockpit` branch now holds only the plugin, without the old copy of
+  claude-seo and the extensions removed in v3.0.0. The spend guard works as before.
+
+## [3.0.0] - 2026-12-15
+
+Major release with breaking changes. It removes the Ahrefs, SE Ranking and Profound extensions
+with their `/seo ahrefs`, `/seo seranking` and `/seo profound` commands, and the Moz and Keywords
+Everywhere backlink clients; read "Removed" and "Clean up an existing install" before updating.
+It also adds `/seo publish`, a limited Codex install and GitHub Copilot CLI hook support.
+
+### Removed
+
+DataForSEO is now the only paid SEO data provider. Without DataForSEO, `/seo backlinks` on a free setup (Common Crawl, verification crawler, Bing) more often reports INSUFFICIENT DATA instead of a backlink health score, because Moz supplied 4 of the 7 scoring factors.
+
+- The Ahrefs, SE Ranking and Profound extensions (`extensions/ahrefs/`, `extensions/seranking/`,
+  `extensions/profound/`) and their `/seo ahrefs`, `/seo seranking` and `/seo profound`
+  commands. There are now 8 extensions: 4 connect an MCP server (DataForSEO, Firecrawl, Banana,
+  PostHog) and 4 do not (Bing Webmaster, Matomo, Unlighthouse, Shopify).
+- The Moz and Keywords Everywhere backlink clients (`scripts/moz_api.py`,
+  `scripts/keywordseverywhere_api.py`) and their keys in `backlinks_auth.py`. `/seo backlinks`
+  keeps Common Crawl, the verification crawler, Bing Webmaster and DataForSEO. The credential
+  tiers are now 0 (Common Crawl and verify), 1 (plus Bing) and 2 (plus DataForSEO).
+- `validate_audit_data.py` (and the `google_report.py` fallback list) accept DataForSEO as the
+  only paid measured keyword, live SERP and live assistant visibility source. GSC, Google Ads
+  Keyword Planner, Bing Webmaster, GA4 and the ChatGPT and Perplexity assistant sources still
+  count as measured.
+- The Ahrefs, Semrush, kwrds.ai and SEO Review Tools rows in `docs/MCP-INTEGRATION.md`.
+- The community listings for paid data providers in `docs/COMMUNITY-INTEGRATIONS.md`
+  (claude-seo-proxlane, claude-seo-cloro, claude-seo-goanyapi, claude-seo-specstream and
+  keyword-research-skill). Those repositories are unchanged; they are only no
+  longer listed here. The page now lists no integration that connects another paid SEO data provider or a paid scraping service.
+- The Geoapify places queries from the free maps tier (`/seo maps`, the seo-maps agent and
+  `skills/seo/references/maps-free-apis.md`). The free tier now uses Overpass for business
+  discovery and Nominatim for geocoding, so competitor lists come from OpenStreetMap data only,
+  without Geoapify's aggregated places data or its hierarchical place categories. A `GEOAPIFY_API_KEY` in your
+  environment was never read by a script and can be removed.
+
+### Clean up an existing install
+
+The removed extensions installed files outside this repository. Updating does not delete them;
+remove them by hand if you installed any of them:
+
+- `claude mcp remove ahrefs`, or delete the `mcpServers.ahrefs` entry from `~/.claude.json`.
+- `~/.config/claude-seo/profound.json` and `~/.config/claude-seo/seranking.json` (or the same
+  files in your `CLAUDE_SEO_PROFILE_DIR`).
+- The copied skill folders `~/.claude/skills/seo-ahrefs`, `~/.claude/skills/seo-profound` and
+  `~/.claude/skills/seo-seranking`, plus `~/.claude/skills/seo/extensions/profound` and
+  `~/.claude/skills/seo/extensions/seranking` on manual installs.
+- The `moz_api_key` and `keywordseverywhere_api_key` fields in
+  `~/.config/claude-seo/backlinks-api.json`, and the `MOZ_API_KEY` and
+  `KEYWORDSEVERYWHERE_API_KEY` environment variables. They are now ignored.
 
 ### After updating, check these
 
@@ -595,8 +660,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `README.md` Install section has a Codex part that lists what does not run under Codex
   (sub-agents, guard hooks) and the `CLAUDE_PLUGIN_ROOT` workaround for the bundled tools. (#567)
-- **Community integrations:** `docs/COMMUNITY-INTEGRATIONS.md` lists claude-seo-specstream
-  (issue #572, Specstreamai) and keyword-research-skill (issue #560, aitorsm).
 - `CLAUDE.md` describes a single public repository; the private mirror
   `AI-Marketing-Hub/claude-seo` is archived. `docs/WORKFLOW-public-private.md` is marked
   historical.

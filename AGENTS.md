@@ -56,7 +56,7 @@ in case a recipe needs a specific call.
 
 Claude SEO is a Tier 4 SEO analysis skill with 30 sub-skills (23 core + 1 orchestrator +
 1 framework integration + 5 extension mirrors), 20 sub-agents (16 core + 1 framework
-integration + 3 extension mirrors), and 76 Python execution scripts.
+integration + 3 extension mirrors), and 74 Python execution scripts.
 
 ## Quick Reference
 
@@ -94,10 +94,7 @@ integration + 3 extension mirrors), and 76 Python execution scripts.
 | `/seo image-gen [use-case]` | AI image generation for SEO assets (extension) |
 | `/seo firecrawl [cmd] <url>` | Full-site crawling and site mapping (extension) |
 | `/seo scrapegraphai [cmd] <url\|query>` | LLM-powered scraping, extraction, search, and crawling (extension) |
-| `/seo ahrefs [cmd] <target>` | Ahrefs backlink and keyword data (extension) |
 | `/seo bing [cmd] <url>` | Bing Webmaster data and IndexNow (extension) |
-| `/seo profound [cmd]` | LLM brand-citation tracking (extension) |
-| `/seo seranking [cmd]` | AI share-of-voice tracking (extension) |
 | `/seo matomo [cmd] [args]` | Matomo Reporting API: GA4 alternative or supplement (extension) |
 | `/seo posthog [cmd]` | PostHog via MCP: GA4 alternative or supplement (extension) |
 | `/seo unlighthouse <url>` | Multi-page Lighthouse audits (extension) |
@@ -176,9 +173,9 @@ skills/                    # 30 sub-skills (auto-discovered)
   seo-shopify/            # Shopify Crawler Access signed crawl (extension)
   seo-posthog/            # PostHog analytics via MCP (extension)
 agents/                    # 20 subagents
-scripts/                   # 73 Python scripts, including the managed runtime
+scripts/                   # 71 Python scripts, including the managed runtime
 schema/                    # JSON-LD templates
-extensions/                # 12 extensions. 6 MCP: DataForSEO, Firecrawl, ScrapeGraphAI, Banana, Ahrefs, PostHog. 6 non-MCP: SE Ranking, Profound, Bing Webmaster, Matomo, Unlighthouse, Shopify
+extensions/                # 9 extensions. 5 MCP: DataForSEO, Firecrawl, ScrapeGraphAI, Banana, PostHog. 4 non-MCP: Bing Webmaster, Matomo, Unlighthouse, Shopify
 ```
 
 ## Key Principles

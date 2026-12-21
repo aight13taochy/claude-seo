@@ -141,11 +141,11 @@ The project's own site, [claude-seo.md](https://claude-seo.md), audited with Cla
 </details>
 <details>
 <summary><b>Local, Links, Commerce</b> (4 commands)</summary>
-<ul><li><code>/seo local &lt;url&gt;</code>: Local SEO: GBP, citations, reviews, map pack</li><li><code>/seo maps [command]</code>: Maps intelligence: geo-grid, GBP audit, reviews, competitors</li><li><code>/seo backlinks &lt;url&gt;</code>: Backlink profile analysis (Moz, Bing, Common Crawl)</li><li><code>/seo ecommerce &lt;url&gt;</code>: E-commerce SEO and marketplace intelligence</li></ul>
+<ul><li><code>/seo local &lt;url&gt;</code>: Local SEO: GBP, citations, reviews, map pack</li><li><code>/seo maps [command]</code>: Maps intelligence: geo-grid, GBP audit, reviews, competitors</li><li><code>/seo backlinks &lt;url&gt;</code>: Backlink profile analysis (Bing, Common Crawl, DataForSEO)</li><li><code>/seo ecommerce &lt;url&gt;</code>: E-commerce SEO and marketplace intelligence</li></ul>
 </details>
 <details>
 <summary><b>Extensions</b> (6 commands)</summary>
-<ul><li><code>/seo image-gen [use-case]</code>: AI image generation for SEO assets</li><li><code>/seo scrapegraphai [command] &lt;url|query&gt;</code>: LLM-powered scraping, extraction, search, and crawling</li><li><code>/seo seranking [command]</code>: AI Share-of-Voice across ChatGPT, Gemini, Perplexity, AI Overviews, AI Mode</li><li><code>/seo profound [command]</code>: LLM citation tracking with time-series data</li><li><code>/seo bing [command] &lt;url&gt;</code>: Bing Webmaster Tools + IndexNow URL submission</li><li><code>/seo unlighthouse &lt;url&gt;</code>: Multi-page Lighthouse runner, runs locally</li></ul>
+<ul><li><code>/seo image-gen [use-case]</code>: AI image generation for SEO assets</li><li><code>/seo scrapegraphai [command] &lt;url|query&gt;</code>: LLM-powered scraping, extraction, search, and crawling</li><li><code>/seo dataforseo [command]</code>: Live SEO data via DataForSEO</li><li><code>/seo posthog [command]</code>: PostHog product analytics: GA4 alternative or complement</li><li><code>/seo bing [command] &lt;url&gt;</code>: Bing Webmaster Tools + IndexNow URL submission</li><li><code>/seo unlighthouse &lt;url&gt;</code>: Multi-page Lighthouse runner, runs locally</li></ul>
 </details>
 
 ## Pricing
@@ -251,7 +251,7 @@ The clone is there so you can read `install.sh` first. The script does not insta
 Download, review, then run (curl):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AgriciDaniel/claude-seo/v2.7.1/install.sh > install.sh
+curl -fsSL https://raw.githubusercontent.com/AgriciDaniel/claude-seo/v3.0.0/install.sh > install.sh
 cat install.sh        # review before running
 bash install.sh
 rm install.sh
@@ -374,17 +374,18 @@ Uninstalling removes the skills and agents only. Credentials and DataForSEO spen
 Optional add-ons that bring in more data. Claude SEO works fully without them.
 
 - **Banana:** AI images for SEO, from social previews to blog heroes ([Claude Banana](https://github.com/AgriciDaniel/banana-claude))
+- **DataForSEO:** live search results, keyword, backlink and AI visibility data, paid per use with your own account
+- **Firecrawl:** crawls JavaScript-heavy sites and maps their pages, with your own account
 - **ScrapeGraphAI:** prompt-driven extraction, search and crawling through a hosted MCP server ([setup](extensions/scrapegraphai/README.md))
-- **SE Ranking:** your share of voice in ChatGPT, Gemini, Perplexity and Google AI answers
-- **Profound:** tracks when AI models cite your site
 - **Bing Webmaster:** Bing data plus instant IndexNow submission
 - **Unlighthouse:** Lighthouse scores for every page of your site
+- **PostHog** and **Matomo:** traffic from your own analytics next to the SEO findings
 - **Shopify Crawler Access:** a complete, sitemap-driven crawl of a Shopify store you
   administer, signed with the store's own Crawler Access signature
 
 Setup guides live in [`extensions/`](extensions/).
 
-Integrations built and maintained by other people, in their own repositories, are listed in [Community integrations](docs/COMMUNITY-INTEGRATIONS.md). They are not part of Claude SEO and are not audited by it.
+Integrations built and maintained by other people, in their own repositories, can be listed in [Community integrations](docs/COMMUNITY-INTEGRATIONS.md). They are not part of Claude SEO and are not audited by it.
 
 ## Star history
 
