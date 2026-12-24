@@ -18,14 +18,14 @@ The script reads files only. It never searches, scrapes or calls an API.
 | `.json` | List of product objects, `{"products": [...]}` or `{"items": [...]}`; else `--path data.products` | Same, an API export, or a hand-made list |
 | `.json` / `.jsonld` | Schema.org `Product` (or subtype such as `Car`) JSON-LD | The store's own markup |
 | `parse_html.py --json` output | The page's parsed JSON-LD (`schema` key) | A product page you fetched |
-| `render_page.py --json` output | The rendered DOM, parsed for JSON-LD | A JS-rendered product page |
+| `render_page.py --max-html 0 --json` output | The rendered DOM, parsed for JSON-LD | A JS-rendered product page |
 | `.html` | A saved page, parsed with `parse_html.py` | `render_page.py --output` |
 
 To use a live page, fetch it first (both fetchers go through `url_safety.py`):
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run parse_html.py --url <product-url> --json > page-a.json
-"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run render_page.py <product-url> --mode auto --json > page-b.json
+"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run render_page.py <product-url> --mode auto --max-html 0 --json > page-b.json
 "${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run product_matrix.py specs.csv page-a.json page-b.json --format markdown
 ```
 

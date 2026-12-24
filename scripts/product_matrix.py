@@ -1467,6 +1467,14 @@ def _read_jsonld_products(builder: _Builder, payload: Any, label: str, page: Opt
     return added
 
 
+def _content_truncated(data: dict[str, Any]) -> bool:
+    """True when render_page.py recorded that it cut the ``content`` field."""
+    node: Any = data
+    for key in ("truncation", "fields", "content", "truncated"):
+        node = node.get(key) if isinstance(node, dict) else None
+    return node is True
+
+
 def _parse_html_payload(html_text: str, base_url: Optional[str]) -> dict:
     from parse_html import parse_html  # Lazy: only HTML inputs need bs4.
     return parse_html(html_text, base_url)
@@ -1570,7 +1578,11 @@ def read_input(builder: _Builder, path: str, encoding: Optional[str] = None,
         # parse_html.py --json output.
         return read_jsonld(builder, data["schema"], path, _web_url(data.get("canonical")), ["schema"]), meta
     if isinstance(data, dict) and isinstance(data.get("content"), str) and "mode_used" in data:
-        # render_page.py --json output: read the rendered DOM's JSON-LD.
+        # render_page.py --json output: read the rendered DOM's JSON-LD. Its HTML
+        # is capped by default, and a cut page silently loses products.
+        if _content_truncated(data):
+            raise InputError(f"{path}: the page HTML in this render_page.py output was cut short, so products "
+                             "could be missing; fetch it again with --max-html 0 and without --max-text")
         page = _web_url(data.get("url"))
         parsed = _parse_html_payload(data["content"], page)
         return read_jsonld(builder, parsed["schema"], path, page, ["content", "schema"]), meta

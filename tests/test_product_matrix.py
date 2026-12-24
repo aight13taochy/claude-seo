@@ -290,6 +290,31 @@ def test_parse_html_and_render_page_outputs_and_saved_html(tmp_path):
     assert _product(matrix, "Gadget")["page"] == "https://shop.example.com/p/y"
 
 
+def test_render_page_json_is_read_whole_and_a_cut_page_is_refused(tmp_path):
+    """render_page.py caps HTML by default: a cut page must not pass for a page with no product."""
+    import render_page
+
+    html = (
+        "<html><head><style>" + ".a{color:red}" * 400 + "</style>"
+        '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product",'
+        '"name":"Widget"}</script></head><body></body></html>'
+    )
+    result = {"url": "https://shop.example.com/p/x", "content": html, "raw_content": html, "mode_used": "raw"}
+    full = _write(tmp_path, "full.json", render_page._json_summary(result, max_html=0))
+    assert [p["name"] for p in pm.build_matrix([full])["products"]] == ["Widget"]
+    cut = _write(tmp_path, "cut.json", render_page._json_summary(result))
+    with pytest.raises(pm.InputError, match="--max-html 0"):
+        pm.build_matrix([cut])
+
+
+def test_documented_render_command_keeps_the_whole_page():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    doc = os.path.join(root, "skills", "seo-ecommerce", "references", "product-comparison-matrix.md")
+    with open(doc, encoding="utf-8") as handle:
+        commands = [line for line in handle if "run render_page.py" in line]
+    assert commands and all("--max-html 0" in line for line in commands)
+
+
 def test_invalid_json_and_unknown_type_raise(tmp_path):
     with pytest.raises(pm.InputError):
         pm.build_matrix([_write(tmp_path, "bad.json", "{not json")])

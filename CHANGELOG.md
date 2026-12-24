@@ -125,6 +125,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     to its timeout; `scripts/bing_webmaster.py` imports `validate_url` from
     `url_safety`; `.github/workflows/windows-smoke.yml` still tests a pull
     request's own repository on a fork.
+- `scripts/product_matrix.py` (new upstream in 3.0.0) reads the page HTML from
+  `render_page.py --json`, which the fork cuts at 2,000 characters, so a real
+  product page gave "no product could be read". It now refuses a cut page and
+  names `--max-html 0`, and the documented command in
+  `product-comparison-matrix.md` passes it. `agents/seo-backlinks.md`,
+  `seo-geo.md` and `seo-schema.md` state the cap again; the 2.7.1 merge had
+  dropped that note.
 - Merge of 2026-12-21 (upstream 3.0.0): the fork keeps its ScrapeGraphAI
   extension, so `tests/test_data_provider_exclusivity.py` lists `scrapegraphai`
   among the expected extensions (9 in all, 5 with an MCP server). The

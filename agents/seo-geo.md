@@ -96,7 +96,7 @@ Provide a structured report with:
 
 ## Fetching pages (v2.0.0)
 
-Reuse `output_dir/raw/` (`homepage.json`, `homepage.html`, `robots.txt`) whenever present instead of re-fetching. When fetching a URL directly, run `"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run render_page.py <URL> --mode auto --max-text 4000 --json` so extracted output stays bounded. SSRF and DNS-rebinding protection live in the bundled `url_safety.py` module; never call `requests.get` directly on user-supplied URLs.
+Reuse `output_dir/raw/` (`homepage.json`, `homepage.html`, `robots.txt`) whenever present instead of re-fetching. When fetching a URL directly, run `"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run render_page.py <URL> --mode auto --max-text 4000 --json` so extracted output stays bounded. The JSON caps `content` and `raw_content` at 2,000 characters; use `--output page.html` when you need the full HTML. SSRF and DNS-rebinding protection live in the bundled `url_safety.py` module; never call `requests.get` directly on user-supplied URLs.
 
 AI citation analysis benefits from the `extracted_text` field; passage-level scoring should run against trafilatura's boilerplate-stripped output, not full HTML, so navigation chrome and footers do not dilute the signal.
 
