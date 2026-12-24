@@ -4,7 +4,7 @@
 
 This repository contains **Claude SEO**, a Tier 4 Claude Code skill for comprehensive
 SEO analysis across all industries. It follows the Agent Skills open standard and the
-3-layer architecture (directive, orchestration, execution). 29 sub-skills (22 core +
+3-layer architecture (directive, orchestration, execution). 30 sub-skills (23 core +
 1 orchestrator + 1 framework integration + 5 extension mirrors), 20 sub-agents (16 core +
 1 framework integration + 3 extension mirrors), and an extensible reference
 system cover technical SEO, content quality,
@@ -22,12 +22,17 @@ claude-seo/
   CONTRIBUTORS.md                    # Community credits (Pro Hub Challenge)
   AGENTS.md                          # Multi-platform agent instructions (Cursor, Antigravity)
   .claude-plugin/
-    plugin.json                    # Plugin manifest (v2.6.2)
+    plugin.json                    # Plugin manifest (v3.0.1)
     marketplace.json               # Marketplace catalog for distribution
-  skills/                            # 29 sub-skills (auto-discovered)
+  .codex-plugin/
+    plugin.json                    # Codex manifest (version kept equal by tests; hooks off)
+  .agents/plugins/
+    marketplace.json               # Codex repo marketplace (same name as the Claude one)
+  assets/plugin-logo.png           # Codex listing icon (180x180 PNG)
+  skills/                            # 30 sub-skills (auto-discovered)
     seo/                           # Main orchestrator skill
       SKILL.md                     # Entry point, routing table, core rules
-      references/                  # On-demand knowledge files (13 files)
+      references/                  # On-demand knowledge files (17 files)
     seo-audit/SKILL.md            # Full site audit with parallel agents
     seo-page/SKILL.md            # Deep single-page analysis
     seo-technical/SKILL.md       # Technical SEO (9 categories)
@@ -64,10 +69,11 @@ claude-seo/
     seo-ecommerce/               # E-commerce SEO (v1.9.0, by Matej Marjanovic)
       SKILL.md
       references/                # Marketplace API endpoints
+    seo-publish/SKILL.md        # Existing article file to Git branch and PR (asks before push)
     seo-dataforseo/SKILL.md     # Live SEO data via DataForSEO MCP (extension mirror)
     seo-image-gen/              # AI image generation for SEO assets (extension mirror)
       SKILL.md
-      references/                # Image gen reference files (7 files)
+      references/                # Image gen reference files (9 files)
     seo-bing/SKILL.md           # Bing Webmaster Tools and IndexNow (extension mirror)
     seo-shopify/SKILL.md        # Shopify Crawler Access signed crawl (extension mirror)
     seo-posthog/SKILL.md        # PostHog analytics via MCP (extension mirror)
@@ -83,7 +89,7 @@ claude-seo/
     seo-local.md                 # GBP, NAP, citations, reviews, local schema
     seo-maps.md                  # Geo-grid, GBP audit, reviews, competitor radius
     seo-google.md                # Google API analyst (CrUX, GSC, GA4)
-    seo-backlinks.md             # Backlink profile analyst (Moz, Bing, CC, verify)
+    seo-backlinks.md             # Backlink profile analyst (Bing, CC, verify, DataForSEO)
     seo-dataforseo.md            # DataForSEO data analyst
     seo-image-gen.md             # SEO image audit analyst
     seo-posthog.md               # PostHog analytics analyst (read-only HogQL via MCP)
@@ -93,13 +99,12 @@ claude-seo/
     seo-ecommerce.md             # E-commerce SEO analysis
     seo-flow.md                  # FLOW framework integration
   hooks/                           # Quality gate hooks
-    hooks.json                   # PostToolUse schema validation
-  scripts/                         # 70 Python execution scripts
+    hooks.json                   # PreToolUse guard (pretool-guard.py) and PostToolUse schema validation (validate-schema.py)
+  scripts/                         # 74 Python execution scripts
     google_auth.py               # Credential management (OAuth, SA, API key, 4-tier detection)
     google_properties.py         # Picks the GSC/GA4 property for the audited domain, fails closed on a mismatch
     profile_paths.py             # Credential directory (CLAUDE_SEO_PROFILE_DIR, default ~/.config/claude-seo)
-    backlinks_auth.py            # Backlink API credential management (Moz, Bing)
-    moz_api.py                   # Moz Link Explorer API (DA/PA, spam, domains, anchors)
+    backlinks_auth.py            # Backlink API credential management (Bing)
     bing_webmaster.py            # Bing Webmaster Tools API (registered-site links/comparison)
     commoncrawl_graph.py         # Common Crawl web graph parser (PageRank, in-degree)
     verify_backlinks.py          # Backlink existence verification crawler
@@ -111,16 +116,19 @@ claude-seo/
     ga4_report.py                # GA4 organic traffic reports
     matomo_auth.py               # Matomo credential management (extension)
     matomo_report.py             # Matomo Reporting API client (extension)
-    keywordseverywhere_api.py    # Keywords Everywhere (Open PageRank) backlinks fallback
-    google_report.py             # PDF/HTML report generator (WeasyPrint + matplotlib)
+    google_report.py             # PDF/HTML/XLSX report generator (WeasyPrint + matplotlib + openpyxl)
     audit_score.py               # SEO Health Score recompute from audit-data.json categories
     onpage_score.py              # Deterministic On-Page SEO + Images category scores from parse_html output
     youtube_search.py            # YouTube Data API v3
     nlp_analyze.py               # Cloud Natural Language API
     keyword_planner.py           # Google Ads Keyword Planner
+    keyword_discover.py          # Deterministic seed keyword, cluster, and question discovery from crawl data
+    crawl_site.py                # Bounded internal-link site crawler (robots.txt-aware, SSRF-safe)
+    serp_overlap.py              # Saved organic SERP overlap matrix, pairwise evidence and coverage
     fetch_page.py                # Page fetcher with UA rotation
     parse_html.py                # HTML parser for SEO elements
-    page_checks.py               # Deterministic single-page on-page checker (47 checks, JSON findings)
+    image_duplicates.py          # Exact and near-duplicate image groups (SHA-256 and dHash)
+    page_checks.py               # Deterministic single-page on-page checker (49 checks, JSON findings)
     transport_check.py           # TLS certificate, security header and HTTPS redirect checker
     capture_screenshot.py        # Playwright screenshots
     analyze_visual.py            # Visual analysis helper
@@ -148,6 +156,7 @@ claude-seo/
     content_score.py             # Bounded penalty from the content detectors onto Content Quality
     schema_generate.py           # JSON-LD generators for high-leverage v2 schema types
     schema_ecommerce_validate.py # Product schema validator (merchant-listing requirements)
+    product_matrix.py            # Product comparison matrix (JSON, Markdown/HTML table, ItemList JSON-LD) from CSV/JSON/page JSON-LD, never invents values
     iptc_ai_label.py             # IPTC DigitalSourceType audit/injection for AI imagery
     parasite_risk.py             # Parasite-SEO risk scanner
     gbp_deprecation_lint.py      # GBP feature-deprecation linter
@@ -156,6 +165,7 @@ claude-seo/
     indexnow_submit.py           # IndexNow submitter
     ucp_check.py                 # UCP (Universal Commerce Protocol) profile auditor
     unlighthouse_run.py          # Unlighthouse CLI wrapper (site-wide Lighthouse, runs behind the egress guard via unlighthouse_http_proxy.cjs)
+    validate_audit_data.py       # Audit envelope validator (score math, unmeasured keyword nulls, fix-kit placeholders)
     validate_backlink_report.py  # Backlink report validation
     portability_check.py         # Cross-platform portability lint for SKILL.md files
     consistency_check.py         # Reference-graph gate: dead refs, routing, lock, orphans
@@ -166,17 +176,14 @@ claude-seo/
     shopify_crawl.py             # Signed sitemap-driven Shopify storefront crawl
     runtime.py                   # Managed runtime behind the claude-seo launcher
   schema/                          # Schema.org JSON-LD templates
-  extensions/                      # 11 optional add-ons (5 MCP, 6 non-MCP)
+  extensions/                      # 9 optional add-ons (5 MCP, 4 non-MCP)
     dataforseo/                  # DataForSEO MCP install scripts
     firecrawl/                   # Firecrawl MCP install scripts
     scrapegraphai/               # ScrapeGraphAI MCP install scripts (Python venv)
     banana/                      # Banana MCP install scripts
-    ahrefs/                      # Ahrefs MCP install scripts
     posthog/                     # PostHog MCP install scripts (skill and agent mirrored)
     bing-webmaster/              # Bing Webmaster and IndexNow key setup (API keys, no MCP)
     matomo/                      # Matomo Reporting API skill, agent and install scripts (no MCP)
-    profound/                    # Profound API key install scripts (no MCP)
-    seranking/                   # SE Ranking API key install scripts (no MCP)
     unlighthouse/                # Unlighthouse install scripts (local CLI, no MCP)
     shopify/                     # Shopify Crawler Access crawl extension (no MCP, skill mirrored)
   docs/                            # Extended documentation
@@ -191,6 +198,7 @@ claude-seo/
 | `/seo technical <url>` | Technical SEO across 9 categories |
 | `/seo content <url>` | E-E-A-T and content quality |
 | `/seo content-brief <topic>` | Detailed content brief: keywords, outline, internal links |
+| `/seo publish <file> [repo]` | Pre-publish checks on an existing article, then a Git branch and PR (asks before push) |
 | `/seo schema <url>` | Schema markup detection, validation, generation |
 | `/seo sitemap <url>` | Sitemap validation |
 | `/seo sitemap generate` | Create new sitemap with industry templates |
@@ -214,9 +222,6 @@ claude-seo/
 | `/seo image-gen [use-case] <desc>` | AI image generation (extension) |
 | `/seo firecrawl [command] <url>` | Full-site crawling (extension) |
 | `/seo scrapegraphai [command] <url\|query>` | LLM-powered scraping, extraction, search, and crawling via ScrapeGraphAI (extension) |
-| `/seo ahrefs [command] <url>` | Backlinks, organic keywords, and content data via the official Ahrefs MCP (extension) |
-| `/seo seranking [command]` | AI Share-of-Voice across ChatGPT, Gemini, Perplexity, AI Overviews, AI Mode (extension) |
-| `/seo profound [command]` | LLM citation tracking with time-series data (extension) |
 | `/seo bing [command] <url>` | Bing Webmaster Tools + IndexNow URL submission (extension) |
 | `/seo matomo [command] [args]` | Matomo Reporting API: GA4 alternative or complement (extension) |
 | `/seo posthog [command]` | PostHog via MCP: GA4 alternative or complement (extension) |
@@ -246,8 +251,10 @@ claude-seo/
 ## Report Generation Rules
 
 - **All SEO reports must use `scripts/google_report.py`** as the canonical report generator
-- **Dependencies**: `matplotlib>=3.8.0` (charts) + `weasyprint>=70.0` (HTML-to-PDF), both in `requirements.txt`
-- **Format**: A4 PDF via WeasyPrint + matplotlib charts at 200 DPI
+- **Dependencies**: `matplotlib>=3.9.0,<4.0.0` (charts) + `weasyprint>=70.0` (HTML-to-PDF) + `openpyxl` (multi-sheet XLSX), in `requirements.txt`
+- **Formats**: A4 PDF via WeasyPrint (`--format pdf`), self-contained Interactive HTML Workbench (`--format html`, with one-click Copy buttons, severity filters, and interactive checklist tracking), and full-audit multi-sheet XLSX workbook (`--format xlsx`, or `--format both` / `--format all`) + matplotlib charts at 200 DPI
+- **Visual deliverables**: Embed desktop/mobile above-the-fold screenshots from `{domain}-audit/screenshots/` when available, plus the 2x2 Effort-vs-Impact SVG quadrant in PDF and HTML outputs
+- **Validation gate**: Run `scripts/validate_audit_data.py` on full-audit `audit-data.json` envelopes to enforce weighted score math, strict null precision on unmeasured keyword fields, and fix-kit placeholder checks (`google_report.py` runs this gate automatically)
 - **Style**: Clean white title page with navy (#1e3a5f) accent, Times New Roman body font
 - **Color palette**: Navy #1e3a5f (headers), dark gold #b8860b (accents), forest green #2d6a4f (pass), warm amber #d4740e (warnings), deep red #c53030 (fail), warm cream #faf9f7 (backgrounds)
 - **Structure**: Title page → TOC with scores → Executive Summary → Data sections → Recommendations → Methodology
@@ -255,8 +262,8 @@ claude-seo/
 - **No `page-break-inside: avoid`** on any element (causes white gaps in WeasyPrint)
 - **Post-generation review**: `_review_pdf()` runs automatically, checking for empty images, thin sections, duplicates
 - **Before presenting any PDF to the user**: verify the review passes (`"status": "PASS"`)
-- **Cross-skill enforcement**: After completing ANY analysis command (audit, page, technical, content, schema, geo, local, maps), offer: "Generate a PDF report? Use `/seo google report`"
-- **Google logo** appears on title page when using Google API data ("Powered by Google APIs")
+- **Cross-skill enforcement**: After completing ANY analysis command (audit, page, technical, content, schema, geo, local, maps), offer: "Generate a PDF or Interactive HTML report? Use `/seo google report`"
+- **Google logo** appears on title page only when Google API data is included ("Powered by Google APIs"); non-Google full audits render clean standalone branding
 
 ## Ecosystem
 
@@ -269,62 +276,37 @@ Part of the Claude Code skill family:
 
 1. **Progressive Disclosure**: Metadata always loaded, instructions on activation, resources on demand
 2. **Industry Detection**: Auto-detect SaaS, e-commerce, local, publisher, agency
-3. **Parallel Execution**: Full audits spawn up to 17 subagents simultaneously
-4. **Extension System**: 12 extensions. DataForSEO, Firecrawl, ScrapeGraphAI, Banana, Ahrefs, and PostHog connect an MCP server; SE Ranking, Profound, Bing Webmaster, Matomo, Unlighthouse, and Shopify do not
+3. **Parallel Execution**: Full audits spawn up to 18 subagents simultaneously
+4. **Extension System**: 9 extensions. DataForSEO, Firecrawl, ScrapeGraphAI, Banana, and PostHog connect an MCP server; Bing Webmaster, Matomo, Unlighthouse, and Shopify do not
 
-## Repository Topology (public + private)
+## Repository Topology
 
-This project is mirrored across two GitHub remotes with shared historical
-ancestry. Reviewed back-ports, private-only research, and marketplace branding
-mean their release commits can have different SHAs. Neither repository is a
-GitHub fork of the other.
+This project has one live repository:
 
 | Remote | URL | Visibility | Role |
 |---|---|---|---|
-| `origin` | `https://github.com/AgriciDaniel/claude-seo` | **Public** | Published distribution. Users discover, clone, and install from here. `main` only reflects released history. |
-| `aimh` | `https://github.com/AI-Marketing-Hub/claude-seo` | **Private** | Working repo inside the AI Marketing Hub org. Daily development. v2 branch + post-release work lives here before promotion to public. |
+| `origin` | `https://github.com/AgriciDaniel/claude-seo` | **Public** | Development and published distribution. Users discover, clone, and install from here. `main` only reflects released history. |
+
+The former private mirror `AI-Marketing-Hub/claude-seo` (remote name `aimh`) is
+archived and read-only. Nothing is pushed or tagged there any more.
+`docs/WORKFLOW-public-private.md` is kept as a historical record of the old
+two-remote flow.
 
 ### Workflow
 
-Daily development:
-- Work on `v2` (or feature branches off `v2`) locally.
-- `git push aimh <branch>` to publish work-in-progress to the private repo
-  (Dependabot, Actions, and CI run there).
-
-Promoting reviewed release changes:
-1. Use an isolated clean worktree from the target repository branch.
-2. Fast-forward only when ancestry proves it is safe. Otherwise cherry-pick
-   the exact reviewed commits with `-x` and resolve only documented divergence.
-3. Run the full validation suite and compare the private/public release trees.
-4. Create an annotated repository-specific tag after validation.
-5. Push private changes first. Push public changes only with explicit release
-   authorization, with the public tag available before the installer moves.
-6. Create the GitHub Release and release post on the public repository only.
+- Work on a feature or fix branch cut from `origin/main` and open a pull
+  request. CI, Dependabot and code scanning run on the public repository.
+- A release is the reviewed pull request merged to `main`, then a signed
+  annotated tag on the merge commit, then the GitHub Release. Push the tag
+  right after the merge: the installers on `main` pin the release tag.
 
 ### Safety rules
 
 - **Never push to `origin/main` autonomously.** The public is release-only;
-  pushes are user-authorized per-release.
-- **`aimh` accepts day-to-day pushes.** No release-gate ceremony required
-  for the private remote.
-- **Every release is tagged on both repositories.** Each tag points to that
-  repository's reviewed release commit.
-- **Never force-sync the histories.** Preserve reviewed divergence and never
-  rewrite either remote without explicit per-operation authorization.
-
-### Verifying the topology
-
-```bash
-# Both remotes configured
-git remote -v        # expects: origin (public) + aimh (private)
-
-# Compare heads and then audit the documented divergence. Equal SHAs are not
-# expected after repository-specific back-ports.
-git ls-remote --heads aimh main
-git ls-remote --heads origin main
-```
-
-Full workflow reference: `docs/WORKFLOW-public-private.md`.
+  merges and tags are user-authorized per release.
+- **Never move or delete a release tag.** The tag ruleset rejects it, and
+  installers pin tags.
+- **Never rewrite the remote** without explicit per-operation authorization.
 
 ## Release Blog Post
 

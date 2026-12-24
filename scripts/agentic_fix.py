@@ -15,9 +15,12 @@ robots      Add a ``Content-Signal`` line to every user-agent group of an
 llms        Draft an ``/llms.txt`` from a page's title, meta description and
             same-site navigation links (llmstxt.org structure; passes the
             Lighthouse ``llms-txt`` rules when the page has links).
-ai-catalog  Draft an ``ai-catalog.json`` (Agentic Resource Discovery 1.0) from
-            ``--entry`` values and validate it with the same rules as
-            ``agentic_check.py``.
+ai-catalog  Draft an Agentic Resource Discovery manifest (ARD 0.91, the rules
+            Lighthouse 13.8.0 checks) from ``--entry`` values and validate it
+            with the same rules as ``agentic_check.py``. Serve it at
+            ``/.well-known/ard.json``; the legacy ``ai-catalog.json`` location
+            is still read but scores a warning. ``specVersion`` is kept for
+            older readers and ignored by Lighthouse.
 webmcp      Draft WebMCP scaffolds for each ``<form>`` on a page: declarative
             attributes (Chrome only) and an imperative ``registerTool`` block
             (Chrome origin trial and ChatGPT desktop) that submits through the
@@ -51,9 +54,36 @@ from agentic_check import (  # noqa: E402
     robots_lines,
     validate_ai_catalog,
 )
+from parse_html import (  # noqa: E402
+    scan_text_for_ai_directives,
+    strip_unsafe_text_chars,
+)
 
 DEFAULT_SIGNAL = "search=yes, ai-input=yes, ai-train=no"
 SLUG = re.compile(r"[^a-z0-9]+")
+_FLAGGED_PLACEHOLDER = "TODO: review flagged remote text (AI-directive pattern removed)"
+_ROBOTS_UNSAFE_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f"
+    r"\u00ad\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff"
+    r"\U000e0000-\U000e007f]"
+)
+
+
+def _clean_remote_text(value: str) -> tuple[str, bool]:
+    """Strip unsafe/invisible chars, collapse newlines/whitespace, and flag AI directives.
+
+    Returns ``(cleaned_text, was_flagged)``. When an AI-directive pattern is
+    detected, ``cleaned_text`` is replaced with a safe placeholder so hostile
+    remote strings are never copied verbatim into generated drafts.
+    """
+    if not value:
+        return "", False
+    cleaned = " ".join(strip_unsafe_text_chars(str(value)).split())
+    if not cleaned:
+        return "", False
+    if scan_text_for_ai_directives(cleaned) is not None:
+        return _FLAGGED_PLACEHOLDER, True
+    return cleaned, False
 
 
 # --------------------------------------------------------------------------- robots
@@ -68,10 +98,14 @@ def add_content_signal(robots_text: str, signal: str) -> dict:
     a rule. The signal goes directly after the group's last ``user-agent`` line,
     so no group is split and every Allow/Disallow outcome stays identical.
     """
+    if any(ch in signal for ch in ("\r", "\n")) or strip_unsafe_text_chars(signal) != signal:
+        raise ValueError("invalid signal: control or invisible characters are not allowed")
     parsed = parse_content_signal(signal)
     if parsed["issues"]:
         raise ValueError("invalid signal: " + "; ".join(parsed["issues"]))
-    robots_text = robots_text.lstrip("\ufeff")
+    # Preserve \u2028/\u2029 inside comments (RFC 9309 treats only CR/LF as line
+    # breaks) while stripping bidi overrides, zero-width chars, and Tag chars.
+    robots_text = _ROBOTS_UNSAFE_RE.sub("", robots_text.lstrip("\ufeff"))
     newline = "\r\n" if "\r\n" in robots_text else "\n"
     lines = robots_lines(robots_text)
 
@@ -89,7 +123,8 @@ def add_content_signal(robots_text: str, signal: str) -> dict:
             current["last_ua"] = idx
             in_ua_block = True
             continue
-        in_ua_block = False
+        if field in ("allow", "disallow"):
+            in_ua_block = False
         if current is not None and field == "content-signal":
             current["has_signal"] = True
 
@@ -117,8 +152,8 @@ def add_content_signal(robots_text: str, signal: str) -> dict:
 def _field(line: str) -> str:
     """Lower-cased field name; "" for blank or comment lines.
 
-    A line with a colon but no name (': junk') is a non-user-agent field, as in
-    agentic_check.parse_robots, so it ends a user-agent block.
+    A line with a colon but no name (': junk') is an unknown record, as in
+    agentic_check.parse_robots; it does not end a user-agent block.
     """
     body = line.lstrip("\ufeff").split("#", 1)[0]
     if ":" not in body:
@@ -134,18 +169,28 @@ def draft_llms_txt(url: str, html: str, max_links: int = 30) -> str:
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "lxml")
-    title = (soup.title.get_text(strip=True) if soup.title else "") or urlparse(url).netloc
+    raw_title = (soup.title.get_text(" ", strip=True) if soup.title else "") or urlparse(url).netloc
+    title, title_flagged = _clean_remote_text(raw_title)
+    if not title or title_flagged:
+        title = urlparse(url).netloc or "Site"
     desc_tag = soup.find("meta", attrs={"name": "description"})
-    summary = (desc_tag.get("content") or "").strip() if desc_tag else ""
+    raw_summary = (desc_tag.get("content") or "").strip() if desc_tag else ""
+    summary, _summary_flagged = _clean_remote_text(raw_summary)
     host = urlparse(url).netloc
     seen, links = set(), []
     containers = soup.find_all(["nav", "header", "footer"]) or [soup]
     for container in containers:
         for a in container.find_all("a", href=True):
-            href = urljoin(url, a["href"]).split("#", 1)[0]
-            text = " ".join(a.get_text(" ", strip=True).split())
+            href = urljoin(url, strip_unsafe_text_chars(str(a["href"])).strip()).split("#", 1)[0]
+            if any(ch in href for ch in ("\r", "\n", " ", ")", "(")):
+                continue
+            text, text_flagged = _clean_remote_text(a.get_text(" ", strip=True))
             if urlparse(href).netloc != host or not text or href in seen:
                 continue
+            if text_flagged:
+                text = "[FLAGGED: review link text]"
+            else:
+                text = text.replace("[", "\\[").replace("]", "\\]")
             seen.add(href)
             links.append((text, href))
             if len(links) >= max_links:
@@ -192,24 +237,83 @@ def _tool_name(form, index: int) -> str:
     return base[:48]
 
 
-def _form_fields(form) -> list:
+def _form_fields(
+    form, flagged: list[str] | None = None, notes: list[str] | None = None
+) -> list:
     fields = []
-    for el in form.find_all(["input", "select", "textarea"]):
-        name = el.get("name")
+    elements = form.find_all(["input", "select", "textarea"])
+    # Checkbox groups (several checkboxes sharing one name) take an array of
+    # their values. Values come from the page, so they pass through the same
+    # cleaning as labels and options: a flagged value is dropped from the
+    # enum, never copied into the draft.
+    checkbox_values: dict[str, list[str]] = {}
+    # Fields with a choice whose cleaned value no longer equals the DOM value
+    # (the generated handler compares raw DOM values, so it cannot select
+    # it), and checkbox groups with a flagged value left out of the enum.
+    unmatched: set[str] = set()
+    dropped_boxes: set[str] = set()
+    for el in elements:
+        if el.name != "input" or (el.get("type") or "").lower() != "checkbox":
+            continue
+        raw_name = el.get("name")
+        name = " ".join(strip_unsafe_text_chars(str(raw_name)).split()) if raw_name else ""
+        if name:
+            checkbox_values.setdefault(name, []).append(el.get("value", "on"))
+    for el in elements:
+        raw_name = el.get("name")
+        name = " ".join(strip_unsafe_text_chars(str(raw_name)).split()) if raw_name else ""
         kind = (el.get("type") or el.name).lower()
         if not name or kind in ("hidden", "submit", "button", "reset", "image", "file", "password"):
             continue
-        label = ""
+        raw_label = ""
         if el.get("id"):
             tag = form.find("label", attrs={"for": el["id"]})
-            label = tag.get_text(" ", strip=True) if tag else ""
-        label = label or el.get("aria-label") or el.get("placeholder") or name
+            raw_label = tag.get_text(" ", strip=True) if tag else ""
+        raw_label = raw_label or el.get("aria-label") or el.get("placeholder") or name
+        label, label_flagged = _clean_remote_text(raw_label)
+        if not label:
+            label = name
+        if label_flagged and flagged is not None:
+            flagged.append(f"field '{name}' label/placeholder")
         schema = {"type": "number" if kind in ("number", "range") else
                   "boolean" if kind == "checkbox" else "string",
                   "description": label}
         if el.name == "select":
-            options = [o.get("value", o.get_text(strip=True)) for o in el.find_all("option")]
-            schema["enum"] = [o for o in options if o]
+            clean_options = []
+            for opt in el.find_all("option"):
+                raw_opt = opt.get("value", opt.get_text(" ", strip=True))
+                clean_opt, opt_flagged = _clean_remote_text(raw_opt)
+                if opt_flagged:
+                    if flagged is not None:
+                        flagged.append(f"field '{name}' option value")
+                    continue
+                # Without a value attribute the DOM value is the collapsed
+                # text, which is what cleaning gives; with one it is verbatim.
+                if opt.has_attr("value") and clean_opt != raw_opt:
+                    unmatched.add(name)
+                clean_options.append(clean_opt)
+            if el.has_attr("multiple"):
+                # An empty value is a real choice in a multi-value control.
+                schema.update(type="array", uniqueItems=True,
+                              items={"type": "string", "enum": list(dict.fromkeys(clean_options))})
+            else:
+                schema["enum"] = [o for o in clean_options if o]
+        if kind == "checkbox" and len(checkbox_values.get(name, [])) > 1 and not any(
+            f["name"] == name for f in fields
+        ):
+            clean_values = []
+            for raw_value in checkbox_values[name]:
+                clean_value, value_flagged = _clean_remote_text(raw_value)
+                if value_flagged:
+                    if flagged is not None:
+                        flagged.append(f"field '{name}' checkbox value")
+                    dropped_boxes.add(name)
+                    continue
+                if clean_value != raw_value:
+                    unmatched.add(name)
+                clean_values.append(clean_value)
+            schema = {"type": "array", "description": name, "uniqueItems": True,
+                      "items": {"type": "string", "enum": list(dict.fromkeys(clean_values))}}
         if kind == "email":
             schema["format"] = "email"
         if kind == "radio":
@@ -217,12 +321,35 @@ def _form_fields(form) -> list:
         existing = next((f for f in fields if f["name"] == name), None)
         if existing:  # radio and checkbox groups share one name
             if kind == "radio" and el.get("value"):
-                existing["schema"].setdefault("enum", []).append(el["value"])
+                val, val_flagged = _clean_remote_text(el["value"])
+                if val_flagged:
+                    if flagged is not None:
+                        flagged.append(f"field '{name}' radio value")
+                elif val:
+                    existing["schema"].setdefault("enum", []).append(val)
             existing["required"] = existing["required"] or el.has_attr("required")
             continue
         if kind == "radio" and el.get("value"):
-            schema["enum"].append(el["value"])
+            val, val_flagged = _clean_remote_text(el["value"])
+            if val_flagged:
+                if flagged is not None:
+                    flagged.append(f"field '{name}' radio value")
+            elif val:
+                schema["enum"].append(val)
         fields.append({"name": name, "schema": schema, "required": el.has_attr("required")})
+    if notes is not None:
+        for name in sorted(unmatched):
+            notes.append(
+                f"Field '{name}' has a choice whose value changed when invisible or "
+                "repeated whitespace characters were removed; the tool cannot select "
+                "it until the page's value attribute matches the enum."
+            )
+        for name in sorted(dropped_boxes):
+            notes.append(
+                f"Field '{name}' had a flagged checkbox value left out of the enum; "
+                "setting the field through the tool unchecks that box, even when the "
+                "page checks it by default."
+            )
     return fields
 
 
@@ -232,7 +359,9 @@ def draft_webmcp(url: str, html: str) -> list:
     soup = BeautifulSoup(html, "lxml")
     drafts = []
     for index, form in enumerate(soup.find_all("form")):
-        fields = _form_fields(form)
+        flagged: list[str] = []
+        field_notes: list[str] = []
+        fields = _form_fields(form, flagged=flagged, notes=field_notes)
         if not fields:
             continue
         name = _tool_name(form, index)
@@ -240,10 +369,11 @@ def draft_webmcp(url: str, html: str) -> list:
         consequential = method == "post"
         properties = {f["name"]: f["schema"] for f in fields}
         required = [f["name"] for f in fields if f["required"]]
+        form_id = " ".join(strip_unsafe_text_chars(str(form["id"])).split()) if form.get("id") else ""
         # document.forms follows document order; CSS :nth-of-type counts siblings only.
-        locator = (f"document.getElementById({json.dumps(form['id'])})" if form.get("id")
+        locator = (f"document.getElementById({json.dumps(form_id)})" if form_id
                    else f"document.forms[{index}]")
-        selector = f"form#{form['id']}" if form.get("id") else f"document.forms[{index}]"
+        selector = f"form#{form_id}" if form_id else f"document.forms[{index}]"
         schema = {"type": "object", "properties": properties}
         if required:
             schema["required"] = required
@@ -254,7 +384,20 @@ def draft_webmcp(url: str, html: str) -> list:
             name=name, locator=_js_safe(locator),
             schema=_js_safe(json.dumps(schema, indent=2).replace("\n", "\n    ")),
             annotations=json.dumps(annotations))
-        drafts.append({
+        review_notes = [
+            "Replace every TODO description with plain language an agent can act on.",
+            "Keep the tool bound to the form submit so it runs the UI's own handler.",
+            "Consequential tools (purchases, sends, deletes) must keep a human "
+            "confirmation step; consequentialHint does not replace it.",
+            "Log SubmitEvent.agentInvoked server-side and rate-limit agent submissions.",
+        ]
+        review_notes[1:1] = field_notes
+        if flagged:
+            review_notes.insert(
+                0,
+                "Flagged potential AI-directive text removed from: " + ", ".join(flagged) + ".",
+            )
+        draft = {
             "form": selector,
             "action": form.get("action"),
             "method": method,
@@ -266,20 +409,22 @@ def draft_webmcp(url: str, html: str) -> list:
                            for f in fields},
             },
             "imperative_js": imperative,
-            "review": [
-                "Replace every TODO description with plain language an agent can act on.",
-                "Keep the tool bound to the form submit so it runs the UI's own handler.",
-                "Consequential tools (purchases, sends, deletes) must keep a human "
-                "confirmation step; consequentialHint does not replace it.",
-                "Log SubmitEvent.agentInvoked server-side and rate-limit agent submissions.",
-            ],
-        })
+            "review": review_notes,
+        }
+        if flagged:
+            draft["flagged_ai_directives"] = flagged
+        drafts.append(draft)
     return drafts
 
 
 def _js_safe(text: str) -> str:
     """Keep page-derived strings from closing the surrounding <script> element."""
-    return text.replace("<", "\\u003c")
+    return (
+        text.replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 IMPERATIVE_TEMPLATE = """<script type="module">
@@ -296,8 +441,19 @@ if (mc?.registerTool && form) {{
       for (const [key, value] of Object.entries(input)) {{
         const field = form.elements.namedItem(key);
         if (!field) continue;
-        if (field.type === "checkbox") field.checked = Boolean(value);
-        else if ("value" in field) field.value = String(value);
+        // namedItem returns a RadioNodeList for any repeated name, including
+        // checkbox groups. Its value setter only selects radio buttons.
+        const controls = field instanceof RadioNodeList ? Array.from(field) : [field];
+        const checkboxes = controls.filter(control => control.type === "checkbox");
+        if (checkboxes.length) {{
+          const selected = Array.isArray(value) ? new Set(value.map(String)) : null;
+          for (const checkbox of checkboxes) {{
+            checkbox.checked = selected ? selected.has(checkbox.value) : Boolean(value);
+          }}
+        }} else if (field.type === "select-multiple") {{
+          const selected = new Set((Array.isArray(value) ? value : [value]).map(String));
+          for (const option of field.options) option.selected = selected.has(option.value);
+        }} else if ("value" in field) field.value = String(value);
       }}
       form.requestSubmit(); // same submit handler and validation as the UI
       return {{ content: [{{ type: "text", text: "Submitted. TODO: describe the visible result." }}] }};
@@ -331,7 +487,7 @@ def main() -> None:
     p_robots.add_argument("--signal", default=DEFAULT_SIGNAL)
     p_llms = sub.add_parser("llms", help="Draft /llms.txt from a page")
     p_llms.add_argument("url")
-    p_cat = sub.add_parser("ai-catalog", help="Draft ai-catalog.json")
+    p_cat = sub.add_parser("ai-catalog", help="Draft an ARD manifest for /.well-known/ard.json")
     p_cat.add_argument("--publisher", required=True, help="Publisher id, e.g. example.com")
     p_cat.add_argument("--entry", action="append", default=[],
                        help="'Display name|media type|url' (repeatable)")

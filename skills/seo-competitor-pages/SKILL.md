@@ -11,7 +11,7 @@ argument-hint: "[url or generate] [competitor]"
 license: MIT
 metadata:
   author: AgriciDaniel
-  version: "2.6.2"
+  version: "3.0.1"
   category: seo
 ---
 

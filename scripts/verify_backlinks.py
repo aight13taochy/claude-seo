@@ -48,6 +48,7 @@ _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _SCRIPTS_DIR)
 try:
     from fetch_page import fetch_page
+    from page_checks import url_match_key
     from parse_html import parse_html
     from url_safety import URLSafetyError, safe_requests_head, validate_url
 except ImportError as e:
@@ -110,10 +111,8 @@ def _head_check(url: str, timeout: int = 15) -> dict:
 
 
 def _normalize_url(url: str) -> str:
-    """Normalize a URL for comparison (lowercase, strip trailing slash, strip fragment)."""
-    parsed = urlparse(url.lower())
-    path = parsed.path.rstrip("/") or "/"
-    return f"{parsed.scheme}://{parsed.netloc}{path}"
+    """Preserve page identity while ignoring tracking parameters and URL spelling."""
+    return url_match_key(url)
 
 
 # Directives whose value follows a colon, so "max-snippet: 10" is not a

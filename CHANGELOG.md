@@ -95,6 +95,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The 13 scripts that imported `validate_url` from `google_auth` now import
   it from `url_safety`. Behaviour is identical: the old name was a wrapper.
+- `content_verify.py` (merge of 2026-11-30, upstream 2.6.3): a citation now
+  counts only inside the claim's sentence **and** within 200 characters of
+  it, or on a "Source:" line right after it. The fork's sentence rule and
+  upstream's proximity window both hold; a marker at the end of a long
+  run-on paragraph no longer cites a claim at its start. Each claim finds
+  its sentence by bisection, so a long draft is no longer scanned once per
+  claim. Named footnotes (`[^source]`) count, and a bare percentage glued
+  to the next one (`47%60%`) is a claim again, both from upstream.
+- `tests/conftest.py` drops `CLAUDE_SEO_TRUST_PROXY` before the suite runs,
+  as it already did for `CLAUDE_SEO_PROFILE_DIR`. This sandbox exports the
+  flag, which made 21 tests of the default proxy policy fail
+  (`test_browser_proxy.py`, `test_trusted_proxies.py`, `test_url_safety.py`);
+  the tests of the mode set it themselves.
+- Merge of 2026-12-07 (upstream 2.7.1), where the fork keeps its own fixes on
+  top of upstream's new code:
+  - `hooks/run-python-hook.js`: upstream's `runPythonHook` retried the next
+    interpreter after any spawn error; it now does so only for `ENOENT` and
+    stops on any other error, exiting 2 for the PreToolUse guard so the
+    guard still fails closed.
+  - `scripts/render_page.py`: the JSON summary keeps the fork's 2,000-character
+    HTML cap (`--max-html`) and takes upstream's control-character stripping
+    and the `raw_content` dedupe in raw mode.
+  - `skills/seo-audit/SKILL.md`: the Stage 0 homepage render passes
+    `--max-html 0`, because subagents read `raw_content` and `content` from
+    `raw/homepage.json`; step 5 keeps the deterministic `onpage_score.py` and
+    `audit_score.py` scoring.
+  - `scripts/dataforseo_costs.py` keeps the Windows ledger lock that waits up
+    to its timeout; `scripts/bing_webmaster.py` imports `validate_url` from
+    `url_safety`; `.github/workflows/windows-smoke.yml` still tests a pull
+    request's own repository on a fork.
+- `scripts/product_matrix.py` (new upstream in 3.0.0) reads the page HTML from
+  `render_page.py --json`, which the fork cuts at 2,000 characters, so a real
+  product page gave "no product could be read". It now refuses a cut page and
+  names `--max-html 0`, and the documented command in
+  `product-comparison-matrix.md` passes it. `agents/seo-backlinks.md`,
+  `seo-geo.md` and `seo-schema.md` state the cap again; the 2.7.1 merge had
+  dropped that note.
+- Merge of 2026-12-21 (upstream 3.0.0): the fork keeps its ScrapeGraphAI
+  extension, so `tests/test_data_provider_exclusivity.py` lists `scrapegraphai`
+  among the expected extensions (9 in all, 5 with an MCP server). The
+  Ahrefs, SE Ranking and Profound extensions and `moz_api.py` go, as upstream
+  removed them. `docs/archive/` dated snapshots are skipped by that test's
+  doc scan and by `consistency_check.py`'s dead-script check, as they already
+  were by the style gates.
 
 ### Deprecated
 
@@ -216,6 +260,775 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   citation check and takes upstream's script-coverage note on top; a
   "Per Gartner." or "according to a Stanford study" attribution now counts
   as a citation (upstream's reading), "according to a survey" still does not.
+
+## [3.0.1] - 2026-12-24
+
+Patch release. It updates the DataForSEO cost estimates and the documented rate limit, so the
+numbers shown before a paid call match what DataForSEO charges from 21 December 2026, and pins
+seo-cockpit 0.3.5. No command or setup step changes.
+
+### Changed
+
+- DataForSEO cost estimates follow two announced price changes by date (UTC). From 2026-12-21
+  every Google Organic task includes one extra results page (10 results: $0.002 to $0.004 Live).
+  From 2027-01-13 AI Keyword Search Volume costs $0.02 plus $0.0002 per keyword.
+- The documented DataForSEO rate limit is now 10,000 calls per minute instead of 2,000.
+- seo-cockpit 0.3.5: its `seo-cockpit` branch now holds only the plugin, without the old copy of
+  claude-seo and the extensions removed in v3.0.0. The spend guard works as before.
+
+## [3.0.0] - 2026-12-15
+
+Major release with breaking changes. It removes the Ahrefs, SE Ranking and Profound extensions
+with their `/seo ahrefs`, `/seo seranking` and `/seo profound` commands, and the Moz and Keywords
+Everywhere backlink clients; read "Removed" and "Clean up an existing install" before updating.
+It also adds `/seo publish`, a limited Codex install and GitHub Copilot CLI hook support.
+
+### Removed
+
+DataForSEO is now the only paid SEO data provider. Without DataForSEO, `/seo backlinks` on a free setup (Common Crawl, verification crawler, Bing) more often reports INSUFFICIENT DATA instead of a backlink health score, because Moz supplied 4 of the 7 scoring factors.
+
+- The Ahrefs, SE Ranking and Profound extensions (`extensions/ahrefs/`, `extensions/seranking/`,
+  `extensions/profound/`) and their `/seo ahrefs`, `/seo seranking` and `/seo profound`
+  commands. There are now 8 extensions: 4 connect an MCP server (DataForSEO, Firecrawl, Banana,
+  PostHog) and 4 do not (Bing Webmaster, Matomo, Unlighthouse, Shopify).
+- The Moz and Keywords Everywhere backlink clients (`scripts/moz_api.py`,
+  `scripts/keywordseverywhere_api.py`) and their keys in `backlinks_auth.py`. `/seo backlinks`
+  keeps Common Crawl, the verification crawler, Bing Webmaster and DataForSEO. The credential
+  tiers are now 0 (Common Crawl and verify), 1 (plus Bing) and 2 (plus DataForSEO).
+- `validate_audit_data.py` (and the `google_report.py` fallback list) accept DataForSEO as the
+  only paid measured keyword, live SERP and live assistant visibility source. GSC, Google Ads
+  Keyword Planner, Bing Webmaster, GA4 and the ChatGPT and Perplexity assistant sources still
+  count as measured.
+- The Ahrefs, Semrush, kwrds.ai and SEO Review Tools rows in `docs/MCP-INTEGRATION.md`.
+- The community listings for paid data providers in `docs/COMMUNITY-INTEGRATIONS.md`
+  (claude-seo-proxlane, claude-seo-cloro, claude-seo-goanyapi, claude-seo-specstream and
+  keyword-research-skill). Those repositories are unchanged; they are only no
+  longer listed here. The page now lists no integration that connects another paid SEO data provider or a paid scraping service.
+- The Geoapify places queries from the free maps tier (`/seo maps`, the seo-maps agent and
+  `skills/seo/references/maps-free-apis.md`). The free tier now uses Overpass for business
+  discovery and Nominatim for geocoding, so competitor lists come from OpenStreetMap data only,
+  without Geoapify's aggregated places data or its hierarchical place categories. A `GEOAPIFY_API_KEY` in your
+  environment was never read by a script and can be removed.
+
+### Clean up an existing install
+
+The removed extensions installed files outside this repository. Updating does not delete them;
+remove them by hand if you installed any of them:
+
+- `claude mcp remove ahrefs`, or delete the `mcpServers.ahrefs` entry from `~/.claude.json`.
+- `~/.config/claude-seo/profound.json` and `~/.config/claude-seo/seranking.json` (or the same
+  files in your `CLAUDE_SEO_PROFILE_DIR`).
+- The copied skill folders `~/.claude/skills/seo-ahrefs`, `~/.claude/skills/seo-profound` and
+  `~/.claude/skills/seo-seranking`, plus `~/.claude/skills/seo/extensions/profound` and
+  `~/.claude/skills/seo/extensions/seranking` on manual installs.
+- The `moz_api_key` and `keywordseverywhere_api_key` fields in
+  `~/.config/claude-seo/backlinks-api.json`, and the `MOZ_API_KEY` and
+  `KEYWORDSEVERYWHERE_API_KEY` environment variables. They are now ignored.
+
+### After updating, check these
+
+- **Drift baselines with a relative canonical raise one `canonical_changed` alert.**
+  `parse_html.py` now stores `canonical` as an absolute URL resolved against the document base.
+  A baseline captured before this release that recorded a relative `href` reports a change on the
+  first compare after updating, even when the page did not change. Capture a new baseline with
+  `/seo drift baseline <url>` to clear it. (#533)
+- **Saved Shopify HTML has new filenames.** With `--save-html`, each page is written as
+  `<path slug, up to 48 characters>-<SHA-256 of the full URL>.html` instead of
+  `<path slug>.html`, and each page record gains an `html_file` field naming its file inside
+  `html/`. Scripts that looked files up by the old slug should read `html_file` instead. (#541)
+- **`scripts/commoncrawl_graph.py` exits 1 when a scan is incomplete.** An interrupted,
+  size-capped (500 MiB) or corrupt download now returns `status: "error"` and exit code 1 instead
+  of an empty "not found" result, so a domain that the capped scan did not reach is reported as
+  an error, not as absent. Cached results from earlier versions without a completed lookup are
+  fetched again. (#484)
+
+### Fixed
+
+- **HTML charset detection respects comments and tag boundaries.** The shared decoder skips
+  commented declarations and markup inside another tag's attributes, recognizes only the exact
+  `meta` tag name, and keeps quoted greater-than signs inside attributes. Non-ASCII metadata is
+  no longer garbled by these false encoding declarations. The byte-scan limit and BOM/header
+  encoding precedence remain unchanged. (#543, Afloat16)
+- **Canonical extraction resolves relative targets against the document base.** Drift now
+  detects a changed `<base>` target when the canonical `href` stays the same, and equivalent
+  relative and absolute declarations compare alike. Existing drift baselines that recorded a
+  relative canonical should be refreshed to store the resolved target. (#533, Afloat16)
+- Shopify crawls recover from interrupted streamed responses: page bodies use the existing retry
+  limit, failed reads stay resumable without counting as successful pages, and a broken sitemap
+  does not abort sibling discovery. (#548, Afloat16)
+- **Saved Shopify HTML no longer overwrites another page with a similar URL.** Artifact names
+  include a full-URL digest, keeping query variants, punctuation, long paths, and case-sensitive
+  paths separate. Each saved page's `html_file` field identifies its filename inside the crawl's
+  `html/` directory. (#541, Afloat16)
+- **Drift rejects incomplete page fetches before saving or comparing them.** Snapshot capture
+  now reads the fetcher's JSON completion and output receipt instead of parsing human-readable
+  stderr. A body cut off by the size cap can no longer become a known-good baseline or a false
+  content-removal alert. Complete pages retain their actual status code and final document URL.
+  (#544, Afloat16)
+- Markdown delivery validates exact response media types and nonempty bodies while retaining
+  textual .md files served as application/octet-stream. (#510, Afloat16)
+- Transport CSP grading suppresses ignored compatibility sources only when strict-dynamic has a
+  nonce or hash trust root; weak fallback sources remain findings without one. (#498, Afloat16)
+- Content-quality HTML file input extracts body text using lxml (with html.parser fallback),
+  including pages with an omitted head end tag, and excludes metadata and non-content elements.
+  (#499, Afloat16)
+- **Empty backlink API responses no longer unlock health scoring.** The report validator checks
+  the actual `data` payload inside a response envelope, so a success status and metadata cannot
+  substitute for missing measurements. Measured zero counts, direct payloads, and partial
+  responses containing data continue to pass the source-availability check. (#540, Afloat16)
+- Backlink exact matching preserves path, query and parameter identity while sharing page-check
+  URL normalization, including tracking-parameter removal. (#476, Afloat16)
+- Common Crawl lookups report interrupted, capped, and invalid gzip scans as errors instead of
+  caching a false "not found" result. Exact records, zero PageRank values, final rows, and
+  concatenated gzip members remain usable; streamed responses are closed on every path. Legacy
+  caches without lookup completion evidence are refreshed. (#484, Afloat16)
+- **Product energy labels use supported markup.** The opt-in `--eu` schema check recognizes
+  EPREL `hasCertification` objects and legacy `hasEnergyConsumptionDetails`, including local
+  node references and repeated properties. It no longer rejects those representations or accepts
+  the nonstandard `energyEfficiencyClass` property as evidence of an energy label.
+  (#538, Afloat16)
+- **Prioritized image preloads count as LCP resource hints.** The preload audit recognizes
+  `fetchpriority="high"` on image preload links, including responsive `imagesrcset`
+  declarations, so CSS background and video poster images receive the same hint credit as an
+  image element. Unsupported priority attributes on `video`, `source`, and other elements no
+  longer inflate the resource count. (#537, Afloat16)
+- **Preload checks no longer treat example text as unload listeners.** The static signal now
+  inspects inline JavaScript and Window event-handler attributes, skipping prose, HTML comments,
+  data blocks, and inert template content. Event names must match exactly; `unloading` and
+  variable names no longer cause a bfcache warning or a 25-point deduction. (#534, Afloat16)
+- **Preload checks detect unload handlers set by assignment.** Inline scripts and event-handler
+  attributes that set `window.onunload`, `self.onbeforeunload`, `document.body.onunload` or a
+  bare `onunload = ...` now raise the same bfcache signal as `addEventListener`, so such pages
+  lose the 25 unload points they were wrongly keeping; `onbeforeunload` stays reported without a
+  deduction. Template-literal event names such as ``addEventListener(`unload`, f)`` are also
+  recognized. Comparisons, longer names (`onunloadCount`, `x.onunloaded`), `onpagehide`,
+  assignments written inside JavaScript strings or comments, and clearing a handler with `null`
+  or `undefined` are not signals. (follow-up to #534)
+- **Inline images no longer exhaust the served-format probe limit.** Data URLs, blob URLs, and
+  malformed or unresolved sources retain their diagnostics without consuming the HTTP(S) probe
+  budget, so later web images can still be checked. Duplicate web URLs still share one probe,
+  and failed web probes still count. (#535, Afloat16)
+- **Visual above-fold findings require viewport overlap.** Headings, CTA candidates and hero
+  images now consider later matching elements when the first is hidden or off screen. Elements
+  wholly above, below, left or right of the desktop viewport no longer count; partially visible
+  elements still do. Hidden or off-screen hero images no longer mask a visible image later in
+  the same container. (#546, Afloat16)
+
+- The DataForSEO cost table in `scripts/dataforseo_costs.py` is keyed on the v3 endpoint path
+  that DataForSEO bills, with every dataforseo-mcp-server 2.8.10 tool name kept as an alias, and
+  is priced from the pricing pages (checked 2026-12-12): per task, per task plus per row, or per
+  started block of results. `check` and `estimate` take `--items` (the request's `limit` or
+  `depth`), and the hook guard passes SERP and merchant `depth`, the request `limit`, and for
+  bulk tools the number of `keywords` or `targets` submitted, whichever is largest; a size sent
+  as a float, string or bool is priced at the endpoint maximum. LLM Responses calls always need
+  approval, because the LLM's own charge is not published. Prices that were wrong: Google Ads
+  search volume is $0.09 per task (was $0.05), On-Page instant pages $0.00015 (was $0.01), LLM
+  Mentions $0.1 plus $0.001 per row (was a flat $0.103 for search and $0.05 for the others),
+  Content Analysis summary $0.024 per task with no per-row fee, and SERP depth is billed per 10
+  results (depth 700 is 70 SERPs, not 7). The ledger stores the v3 path. (#466 by
+  @elliottwaves-20, part of #319)
+
+- **Structured data served only to verified search crawlers is no longer reported as missing**
+  (#520 by @flipcyde101, issue #518 by @alexeyoh). When there is evidence of crawler gating (a
+  vendor statement, HTTP 403/429 challenges or bot-filtered shells), `seo-schema`,
+  `seo-ecommerce` and `seo-audit` report the markup as "not visible to non-crawler fetches;
+  unverified for crawlers" until `gsc_inspect.py` or the Rich Results Test confirms it. A normal
+  200 page without schema is still reported as missing. In a full audit, a fully unverified
+  `Schema / Structured Data` category is left out of `audit-data.json` `categories` and its 10%
+  weight is spread over the other six, so `validate_audit_data.py` accepts the envelope.
+
+- **The missing-alt ratio counts content images only** (#521 by @flipcyde101, issue #517 by
+  @alexeyoh). `page_checks.py` and `parse_html.py` sort each image into content, control or
+  decorative (tracking pixels, small UI icons, icon and sprite assets, tooltip and badge
+  graphics). `images-missing-alt` now reads "N of M content images", so a catalog page with
+  unmarked badge icons and a tracking pixel no longer reports half its images as lacking alt
+  text. Two new checks, so `page_checks.py` runs 49 instead of 47:
+  `control-images-missing-alt` for an interactive image, or an image inside a link, button or
+  other control, that has no alt text or label (an image in a control that already has its own
+  label is exempt only when it sets `alt=""`), and `decorative-images-missing-alt` (Low) for a
+  decorative image that omits `alt` instead of setting `alt=""`. `parse_html.py` image records
+  gain `image_class` and `classification_reason`. A tracker-like file name never overrides an
+  explicit size above 48px, and content or product paths stay content at any size.
+  `crawl_site.py` page records count `images_missing_alt` the same way, over a new
+  `images_content_total`, and add `images_control_missing_alt`.
+
+### Changed
+
+- **Image and link checks count more cases** (#521). Expect new findings on pages that passed
+  before:
+  - `links-without-text` uses the same accessible-name rules as control images. Text, images
+    and SVG titles hidden with `aria-hidden` or inside a nested control no longer name a link,
+    and `aria-labelledby` must point at an element that exists and has text.
+  - `page_checks.py` now counts inline `data:` images. One without an `alt` attribute raises
+    `images-missing-alt` (before, `page_checks.py` skipped inline images). They are left out of
+    `images-missing-dimensions`.
+  - `data-full-url` is read as a lazy-load source in `parse_html.py`, as `page_checks.py`
+    already did.
+### Added
+
+- **`image_duplicates.py`: exact and near-duplicate images.** Hashes each
+  content image (SHA-256) and groups URLs that serve the same bytes. A
+  difference hash (Pillow, already installed) groups look-alike files that
+  are not byte-identical, within distance 6. Decorative images, tracking
+  pixels, and non-images are left out. Flat images are not called look-alikes,
+  because a difference hash cannot tell two solid colors apart. Fetches go
+  through `url_safety` with `public_only` for any image not on the page's own
+  origin, stop at the `--timeout` wall-clock deadline, and a body over 8 MiB is
+  not hashed. An image that declares more than 25 million pixels keeps its
+  SHA-256 but is not decoded, so a small decompression bomb cannot tie up the
+  run; such images are listed in `not_hashed` and `near_status` reads
+  `partial`. This does not search Google's image index. `/seo images` runs the
+  script instead of judging duplicates by eye. (#525, Vivek-Chaudhari30; part
+  of #255)
+
+- **Maps:** `maps-geo-grid.md` now sets the geo-grid `location_coordinate` zoom from the
+  spacing between grid points instead of a fixed `15z`, so a business one grid step away is no
+  longer read as "not ranked" because it fell outside the map view. The 7x7, 5 km example now
+  uses `13z`. The zoom is reported with the grid and kept the same across repeat runs for one
+  business. (#527, puneetindersingh)
+- **Maps:** to read each geo-grid point, the same reference now says to match the business by
+  `cid` or `place_id`, to tell an outranked point (all 20 results returned) from a sparse one
+  (fewer returned), and to count a not-found point as `depth + 1` (21 at `depth: 20`) in the
+  average rank. (#527, puneetindersingh)
+
+- **Reproducible SERP-overlap computation.** `serp_overlap.py` computes the keyword
+  matrix, threshold relationships, and shared-URL evidence from saved page-one
+  organic results. The clustering skill and agent collect each keyword once and
+  use the script instead of counting intersections in prose. Overlap is computed
+  on the organic URLs actually present, because page one often shows fewer than
+  10: a pair is compared at the longer SERP's depth and scored on the 10-result
+  scale (`10 x shared / depth`), so two keywords with the same 9 URLs score 10
+  and a full SERP keeps the raw shared count. Shallow and unequal-depth
+  comparisons, and scaled pairs whose band differs from their raw shared
+  count, are flagged `needs_review`. A SERP with a fetch
+  error or fewer than 5 valid URLs gives null scores and an inconclusive
+  relationship, with coverage diagnostics. (#536, Afloat16; part of #321)
+
+- **Reservation JSON-LD follows the selected subtype.** Hotel bookings now use
+  check-in/out, car rentals and taxis use pickup times, and event or travel times
+  belong to the reserved Event, TrainTrip, or Flight. The reserved object is no
+  longer always a Place outside the default restaurant case. Unsupported taxi
+  end times and party sizes on unrelated types produce an actionable usage error
+  instead of emitting invalid fields. Where Gmail's reservation markup names a
+  field differently, both names are written: `reservationNumber` beside
+  `reservationId`, and for hotels `checkinDate`/`checkoutDate` beside
+  `checkinTime`/`checkoutTime`. The CLI notes on stderr which fields Gmail also
+  requires that it has no input for, such as the venue address or a rental
+  car's brand, model and rental company, and says when Gmail's requirements for
+  a kind (flight, event, taxi) were not checked. Behaviour change for library
+  callers: `reservation()` now raises `ValueError` for an unknown kind, a taxi
+  end time or an unsupported party size (#539 by @Afloat16).
+
+- **WebMCP form drafts preserve multiple selections.** Checkbox groups sharing
+  a name and multiple-selection lists now accept arrays of their option values.
+  Generated handlers update each checked or selected state before submitting,
+  instead of assigning a scalar to a collection or discarding extra selections.
+  Single checkboxes remain booleans, and hidden fallback fields are preserved.
+  Checkbox values and multiple-selection options go through the same 2.7.0
+  remote-text cleaning as other page text, so a value carrying an AI directive is
+  dropped from the schema and listed under `flagged_ai_directives`. The draft's
+  review notes name a field whose value cleaning changed (the tool cannot select
+  it) and a checkbox group whose flagged box the tool would uncheck (#542 by
+  @Afloat16).
+
+- **On-page heading order keeps content and template sequences separate** (#547 by
+  @Afloat16). Headings in navigation, sidebars or footers nested inside the main content no
+  longer hide a real heading-level skip or create a false one by resetting the content's
+  previous level. Their skips are counted in the template facts. Headers inside the content
+  root keep their headings in the content sequence, and so do headers on a page with no
+  `<main>`, `<article>` or `role="main"`, where they cannot be told apart from the content: a
+  page title in `<header>` followed by an H3 is still reported as a skip. The first content
+  heading is still compared with a nav, aside or footer heading in the content just before it,
+  so a logo H1 in a nav followed by content that starts at H3 is still reported.
+
+- **Manual install no longer overwrites, and uninstall no longer deletes, your own skills and
+  agents.** `install.sh` records what it installs in `~/.claude/skills/seo/.claude-seo-manifest`.
+  A skill or agent with the same name that claude-seo did not install is moved to
+  `~/.claude/claude-seo-backup-<date>-<time>/` (for example `claude-seo-backup-20261212-143005`)
+  instead of being overwritten, and `uninstall.sh` removes only the items the manifest lists.
+  An install made by v2.7.1 or earlier, which has no manifest, is recognised and upgraded in
+  place, so its Python runtime in `~/.claude/skills/seo/.venv` is kept. Uninstalling such an
+  install without reinstalling first removes only the skill and agent names those releases
+  shipped, each only when its frontmatter name matches, so a `seo-*` skill or agent you wrote
+  is left in place. A failed download now shows git's error and changes nothing.
+  `install.ps1` and `uninstall.ps1` are unchanged. (#549, itsme-akay)
+
+- **`seo-agentic` mirrors Lighthouse 13.8.0 for `llms-txt` and `ard-schema`, and the pinned
+  local Lighthouse moves from 13.5.0 to 13.8.0.** `lighthouse_agentic.py --local` now runs
+  `lighthouse@13.8.0` (new explicit `LOCAL_LIGHTHOUSE_PIN`; Node 22.19+ as before), and
+  `VERIFIED_LIGHTHOUSE` is 13.8.0. `llms-txt`: HTTP 429 and a body-less 200 score 0 (13.6.0);
+  the H1 and Markdown link must each sit on one line (13.7.0); an HTML page, such as a soft 404
+  or a bot challenge, fails (13.8.0). `ard-schema`: the manifest is found through robots.txt
+  `Agentmap:`, `rel="ard"` or `/.well-known/ard.json`, the `ai-catalog` names are a legacy
+  location that scores 0.9, a 5xx or failed probe fails, and only the first link of each kind is
+  fetched (at most seven fetches), as Lighthouse does. The ARD semantic checks follow the ARD
+  0.91 conformance tester Lighthouse 13.8.0 ships: no root `specVersion` needed,
+  `urn:air:<publisher>:<name>[:<kind>]` identifiers, media types graded as standard,
+  deprecated, extension or unknown, and a top-level `collections` as a warning. `auditRefs`,
+  the 33 axe rules and the fraction calculation are unchanged. Which Lighthouse version PSI
+  serves was not verified. (#551 by @pinewhite, part of #550)
+
+- **Hooks work under GitHub Copilot CLI (#564).** Copilot CLI ignores `args` beside `command`, so
+  it ran bare `node` on the event JSON and treated the crash as a deny: the `PreToolUse` file-tool
+  guard blocked every `view`, `create`, `edit`, `grep` and `glob` call. Each entry in
+  `hooks/hooks.json` now also has a `bash` field (macOS and Linux) and a `powershell` field
+  (Windows), which Copilot CLI runs in place of `command`. Both take the plugin root only from
+  `COPILOT_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT` or `PLUGIN_ROOT` in the environment, so the path is
+  never parsed again, exit 1 (a deny) when no root or no `node` is found, and pass the guard's
+  exit code on. This needs Copilot CLI 1.0.26 or newer, the first release that sets those
+  variables; older releases deny the gated tools as before. Claude Code keeps the exec form
+  (`"command": "node"` plus `args`, no shell), which its hooks reference recommends for any hook
+  that names a path placeholder, so an install path with `$`, a backtick or `"` can neither stop
+  the guard nor run code. Hook scripts, matchers, timeouts and the Claude Code arguments are
+  unchanged. (#570 by @SanderYaz; issue #564, reported by chrisballam)
+
+- **GitHub Copilot CLI: the `seo-dataforseo` and `seo-posthog` agents get their MCP tools, and
+  the DataForSEO spend guard and the PostHog read-only guard cover them.** Copilot CLI names an
+  MCP tool `<server>-<tool>` (for example `dataforseo-api_request`, `posthog-exec`) and grants
+  it to a custom agent as `<server>/<tool>`, so the agents' `mcp__dataforseo__*` and
+  `mcp__posthog__exec` grants gave them no MCP tools. The agents now also list `dataforseo/*`
+  and `posthog/exec`. Copilot ignores tool names it does not recognise, and on Claude Code the
+  new names match no tool, so each product keeps only its own grant.
+  The `hooks/hooks.json` matchers and `hooks/pretool-guard.py` also accept the Copilot names
+  (both `<server>-<tool>` and `<server>/<tool>`), so those calls are budget-checked,
+  spend-logged and write-blocked exactly as under Claude Code, and `SECURITY.md` lists them as
+  gated. The `/seo` and `/seo audit` orchestrators also look for `posthog-exec` when deciding
+  whether to spawn `seo-posthog`. Claude Code behaviour is unchanged. Copilot runs these hooks
+  from 1.0.26 on (#564); on an older Copilot the guard cannot start and fails closed, so these
+  calls are denied as the file tools are. (issue #565, reported by chrisballam)
+
+- `/seo publish <article-file> [site-repo-dir]` (`skills/seo-publish`): the last step for an
+  article that already exists as a Markdown or MDX file. It runs the pre-publish SEO and MDX
+  checks (slug, YAML quoting, duplicate H1, MDX escaping, title and meta description length,
+  links, `TODO` markers, missing images), matches the site's own frontmatter fields, and commits
+  the post and its images on a `seo/<slug>` branch cut from the fetched default branch. It
+  refuses a dirty working tree, keeps article text out of shell commands (commit message and PR
+  body go through files), checks the default branch name from `origin` against a safe pattern
+  and puts `--` before every ref and path, copies only image files whose real path is inside the
+  article's folder or the site repo, refuses a slug that already exists on the fetched default
+  branch, and asks before any push, `gh pr create` or CMS publish. Writing and
+  rewriting stay with Claude Blog (`/blog write`, `/blog rewrite`). Sub-skill count is now 30
+  (23 core). (#576 by @jeremy665)
+
+- **Codex install (limited).** A Codex plugin manifest, `.codex-plugin/plugin.json`, and a
+  Codex repo marketplace, `.agents/plugins/marketplace.json`, let Codex install claude-seo with
+  `codex plugin marketplace add AgriciDaniel/claude-seo`. Only the skills run there: the 20
+  sub-agents are Claude Code definitions, and the manifest sets `"hooks": {}` so Codex does not
+  load the Claude Code guard hooks (credential isolation, DataForSEO spend gate, PostHog
+  read-only gate). The listing uses `assets/plugin-logo.png` as its icon. The Claude Code
+  marketplace entry gains `displayName: "Claude SEO"`. New tests keep the Codex manifest's
+  version, author, links and counts equal to `.claude-plugin/plugin.json`, so a release bump
+  that misses it fails CI. Its keywords are the 25 most relevant of the Claude list, the most
+  OpenAI accepts for a public submission, and a test keeps them a subset within that limit.
+  (#567 by @GamerDubz)
+
+- `scripts/product_matrix.py` and `/seo ecommerce matrix`: a product comparison matrix for GEO
+  (issue #363 by @principisimone-sys). It reads a CSV or JSON spec list and the Product JSON-LD
+  of pages already fetched with `parse_html.py` or `render_page.py` (or a saved HTML file), with
+  no network call and no new API. It prints the matrix as JSON, a Markdown or HTML table (one
+  header row, units in the headers, one product per row or per column) and optional `ItemList`
+  JSON-LD. A value the source does not state stays `null` and shows as "Unknown", every cell
+  keeps its source (file plus CSV row and column, or a JSON pointer), units and currencies are
+  never converted, and the JSON-LD carries known values only. A value is split into a number and
+  a unit only for a known unit or currency (or the unit the column states), so `4WD`, `4x4` and
+  `4K` stay text. A short unit glued to a number (`5g`) is read only when the header or the
+  value states it, or a value in the same column writes it with a space (`10 g`), so codes such
+  as `5A`/`7A` or `5s`/`6s` stay text; ordinals (`1st`) and leading-zero codes (`0420`) stay text
+  too. A header bracket that is not a unit (`Range (WLTP)`) stays part of the header. `Price`,
+  `Price (MSRP)` and `Price (sale)` stay separate columns, and only the plain or current selling
+  price becomes `Offer.price` (an MSRP or list price is left out with a note). A selling price
+  that cannot be read (`29,90`, `$30`) gives no Offer and no other price column stands in for it
+  (`price_unreadable`), and a JSON-LD `priceSpecification` typed `StrikethroughPrice` or
+  `ListPrice` is never read as the price. A JSON file is read as JSON-LD only when its top level
+  is JSON-LD, so a plain product list never loses rows. The product list must be at the top
+  level (a list, or under `products`, `items` or `itemListElement`); any other wrapper exits 2
+  and lists the candidate paths, and `--path data.products` reads exactly that list, so a
+  breadcrumb or filter list never becomes product rows. A JSON-LD top level with no Product node
+  falls back only to a plain `products` list, so an untyped `BreadcrumbList` or `ItemList` exits
+  2 with its path as a candidate instead of becoming rows. A CSV row whose cell count differs
+  from the header (an unquoted `Price (MSRP, EUR)` header or `1,299` cell) is skipped with a
+  `row_length` warning, never shifted, and a CSV with no matching row exits 2; a header or cell
+  that holds the delimiter must be quoted. A CSV with no `name` or `product` column may use
+  `Model`. `1,598` and `1.299` stay text with an
+  `ambiguous_number` warning unless `--decimal point` or `--decimal comma` says which. A Product
+  nested inside a product (`model`, `isSimilarTo`, `offers.itemOffered`) is an attribute, not an
+  extra row. Input is decoded strictly (BOM or UTF-8, or `--encoding`), the CSV delimiter is
+  detected, warnings are capped per kind with counts, and unreadable input (or no product read)
+  returns `{"ok": false, "error": ...}` with exit code 2. Documented in
+  `skills/seo-ecommerce/references/product-comparison-matrix.md`. Part of #363.
+
+- **Custom request headers for staging sites.** `fetch_page.py` and `render_page.py` take
+  `--header 'Name: Value'` (`-H`, repeatable), so a staging or beta site behind an access header
+  can be fetched. The headers go only to the URL's origin and are dropped on a redirect to any
+  other origin. They are sent on the raw HTTP path only: `fetch_page.py --render auto|always`
+  and `render_page.py` in any mode but `--mode never` refuse them (a JSON `error` with
+  `--json`), as the headless browser could only send them by fetching from outside its egress
+  guard. `Host`, the framing, connection and proxy headers, names that are not HTTP tokens, and
+  values with CR, LF or other control characters are refused. An internationalised host is
+  compared in its punycode form, so the headers reach `https://bücher.example/`. A
+  `-H 'User-Agent: ...'` wins over `--user-agent` and `--googlebot` on the origin (#397 by
+  @Anmolop97, issue #338).
+
+### Documentation
+
+- `README.md` Install section has a Codex part that lists what does not run under Codex
+  (sub-agents, guard hooks) and the `CLAUDE_PLUGIN_ROOT` workaround for the bundled tools. (#567)
+- `CLAUDE.md` describes a single public repository; the private mirror
+  `AI-Marketing-Hub/claude-seo` is archived. `docs/WORKFLOW-public-private.md` is marked
+  historical.
+- `README.md` says the free version is complete on its own and describes Home, which AI
+  Marketing Hub Pro members get, in place of the former private version and its install
+  commands.
+- README demo animations are re-recorded on v2.7.1 (the `/seo` command list and a full
+  `/seo audit` run) and shipped as animated WebP with explicit dimensions, about 1.6 MB down to
+  0.93 MB. The two video posters are resized to 640 px wide.
+- `seo-schema`, `seo-local`, `seo-maps` and `seo/references/local-schema-types.md` note that some
+  healthcare advertising regimes restrict a provider displaying or reproducing reviews or ratings
+  about itself, separately from Google's self-serving review rule, with Singapore's Healthcare
+  Services (Advertisement) Regulations 2021 as the worked example (quoted from the regulations and
+  MOH's FAQ updated Nov 2024, with the structured-data reading marked as a risk reading and a
+  not-legal-advice line).
+  The `seo-maps` LocalBusiness generation step is reconciled with the guard below it, which
+  previously contradicted it, and the guard now follows Google's rule that reviews shown on the
+  business's own site, including through an embedded widget, are self-controlled. The
+  `seo-local`, `seo-schema` and `seo-maps` audit agents point at the guidance, and the
+  `seo-plan` local-service template no longer recommends `AggregateRating` on the business's own
+  reviews page (#566 by @zhenholim-ai).
+
+## [2.7.1] - 2026-12-01
+
+Fixes release for 2.7.0: the hook guard, the Stage 0 crawl and validation gate, and the Profound
+and SE Ranking extensions, whose keys were stored but had no bundled way to be used. No new
+features.
+
+### After updating, check these
+
+- **`scripts/validate_audit_data.py` is stricter.** A keyword item may carry a numeric metric
+  (`search_volume`, `difficulty_score`, `current_position` and their aliases, or a bare numeric
+  `current_ranking`) only when its source label names a measured tool: `gsc`,
+  `google search console`, `search console`, `dataforseo`, `ahrefs`, `semrush`, `moz`,
+  `se ranking`, `seranking`, `majestic`, `sistrix`, `google ads`, `keyword planner`,
+  `bing webmaster`, `ga4` or `google analytics`. Any other label now fails the gate instead of
+  passing. `summary.health_score` must be a number from 0 to 100, `null`, or `"N/A"`; any other
+  string fails.
+- **`scripts/crawl_site.py` treats an unreachable robots.txt as a blocked crawl.** A network
+  error, timeout, refused or excessive redirect, or an unexpected status now means complete
+  disallow (RFC 9309), as a 5xx already did; a 4xx still means no rules. `crawl-summary.json`
+  `meta` gains `robots_status` (`ok`, `unavailable_4xx`, `unreachable_disallow_all`,
+  `server_error_disallow_all`), `robots_http_status`, `robots_error` and `crawl_blocked_reason`,
+  and the text output starts with `CRAWL BLOCKED:` when the crawl was blocked.
+- **Crawl page records are capped.** `title` is cut at 512 characters, `meta_description` at
+  1024, and `h1` at 10 entries of 512 characters. A cut record lists the fields in
+  `truncated_fields`; `title_len`, `desc_len` and the new `h1_count` keep the original sizes.
+- **Profound and SE Ranking installers** (`install.sh` and `install.ps1`) now remove the legacy
+  `env.PROFOUND_API_KEY` or `env.SERANKING_API_KEY` entry from `~/.claude/settings.json` after
+  writing the new credential file; restart Claude Code afterwards. They also no longer accept a
+  bare clone with no runtime as the claude-seo base: the installed plugin (newest cached version)
+  is used first, and the checkout only when it has its own `.venv`.
+- **New `extensions/profound/scripts/profound_api.py` and
+  `extensions/seranking/scripts/seranking_api.py`.** The skills make every API request through
+  them. Rerun the extension installer so a personal or manual skill copy gets the helper.
+- **The PostHog guard allows `replace()` and property names.** Read-only queries that call
+  `replace(...)`, alias a column as a keyword (`AS update`), or read a property such as
+  `person.properties.$set` are no longer blocked. Quote a column or alias named like a keyword
+  with backticks if a query is still refused.
+
+### Fixed
+
+- **Profound and SE Ranking keys can be used.** 2.7.0 moved both keys into
+  `~/.config/claude-seo/`, but the skills had no way to send them. The new helpers read the key
+  themselves (environment variable first, then the config file), send one HTTPS request to the
+  vendor's API host, and print the JSON response. `seo-profound` and `seo-seranking` now document
+  the calls and procedures for each command.
+- **Profound and SE Ranking installers pick the right claude-seo root.** Cached plugin versions
+  are compared numerically, so 2.10.0 is newer than 2.9.0, and an installed plugin wins over the
+  checkout the installer is run from.
+- **PostHog read-only guard false positives** on `replace()`, keyword-named aliases and
+  dotted or `$`-prefixed property names (`hooks/pretool-guard.py`). The block message now says to
+  quote such names with backticks.
+- **Credential-store search guard false positives.** A Grep or Glob pattern such as
+  `claude-seo/*.json` inside a project is no longer refused; the guard resolves where the pattern
+  points instead of matching on its text.
+- **`hooks/run-python-hook.js` skips a Python that is too old to run the hooks** (older than 3.7,
+  including Python 2) and tries the next interpreter, instead of failing later with a syntax
+  error.
+- **`crawl_site.py` no longer reports a site as empty when robots.txt could not be read**; see
+  the list above.
+- **`validate_audit_data.py` no longer skips the score check for a string `health_score`**, and
+  its CSV formula check now catches sign-led formulas that start with a number, such as
+  `-1+HYPERLINK("u","x")`.
+- **DataForSEO spend is no longer logged twice on plugin installs.** `cost-tiers.md` told the
+  model to log each call by hand although the `PostToolUse` hook already logs it; the manual log
+  step now applies only to installs without `hooks/hooks.json`.
+
+### Security
+
+- **A failing guard now blocks.** When `pretool-guard.py` exits with any code other than 0 or 2,
+  `run-python-hook.js` exits 2, because Claude Code blocks a tool call only on exit 2. Schema
+  validation stays non-blocking.
+- **Glob and Grep patterns are resolved against the search roots.** The literal prefix of a
+  pattern is joined to each search path and checked against the credential store, in both the
+  Node fast path and the Python guard.
+- **Credential-store path checks ignore letter case on macOS**, as they already did on Windows.
+- **The API helpers keep the key off the command line and off other hosts.** They take no key
+  argument, allow one HTTPS host each (`api.tryprofound.com`, `api.seranking.com`), refuse
+  redirects and secret-looking query parameters, limit `POST` to an allowlist of query paths,
+  bound the response size, and redact the key from error output.
+- **Page-controlled text is bounded before it reaches `crawl-summary.json` and stdout** (the
+  field caps above), and the robots.txt error text is capped at 200 characters.
+- **`keyword_discover.py --autocomplete` needs the user's agreement.** `seo-audit` and the
+  `seo-cluster` agent no longer add the flag on their own: it sends seed keywords derived from
+  the site to `suggestqueries.google.com` and `ac.duckduckgo.com`.
+
+### Changed
+
+- **`seo-audit` reads the crawl result before delegating.** It stops and tells the user when the
+  crawl was blocked, discloses a partial crawl, and states the measured keyword source labels.
+- `install.sh` prints the two documented plugin commands in its hook note, and `uninstall.sh`
+  and `uninstall.ps1` name the marketplace `agricidaniel-claude-seo`.
+
+### Documentation
+
+- `PRIVACY.md` lists the network requests a full audit makes with no key or extension (target
+  URLs, Common Crawl web-graph files, Claude Code's WebSearch and WebFetch), the opt-in
+  autocomplete hosts, WHOIS, and the local DataForSEO spend records.
+- `SECURITY.md` states three limits of the hook guard: only the MCP server names `posthog` and
+  `dataforseo` are gated, Node.js must be on `PATH` or no hook runs, and a hook timeout does not
+  block the tool call.
+- `SECURITY.md` notes that `v2.7.0` is an unsigned lightweight tag (the tag ruleset forbids
+  moving it); `v2.7.1` is SSH-signed again.
+- `README.md` and `docs/INSTALLATION.md`: Node.js is a requirement; `install.sh` installs the
+  pinned release tag and not the clone it is run from; uninstalling leaves
+  `~/.config/claude-seo/` and extension MCP entries in place; the marketplace is removed as
+  `agricidaniel-claude-seo`.
+- Corrected counts: up to 18 parallel audit agents (11 always-on, `seo-backlinks` among them, and
+  7 conditional), 17 `seo` reference files and 9 `seo-image-gen` reference files. The
+  `seo-image-gen` agent states that `/seo audit` does not spawn it.
+- `docs/TROUBLESHOOTING.md` runs scripts through the `claude-seo` launcher instead of `python3`.
+- `PROFOUND-SETUP.md` and `SERANKING-SETUP.md` cover upgrading from 2.6.3 or earlier, where the
+  installed skill points, a real verification request, and manual removal of the legacy
+  `settings.json` entry on Windows.
+
+### Known issues
+
+- **soupsieve on Python 3.11.0 to 3.11.4.** On these versions (Debian 12 ships 3.11.2) the
+  lockfile resolves soupsieve 2.10, which has open ReDoS advisories; the fixes are only in
+  releases that require Python 3.11.5 or newer, which the lockfile uses there (4.1.3). Exposure
+  in claude-seo is low: no bundled script calls BeautifulSoup `select()` or `select_one()` or
+  imports soupsieve, so no CSS selector, from a fetched page or from user input, reaches it. Use
+  Python 3.11.5 or newer to get the fixed release.
+
+### Previously unlisted in 2.7.0
+
+- `agents/seo-cluster.md` gained the `Bash` tool and `agents/seo-geo.md` gained `WebSearch`.
+- `--api-key` on the command line is deprecated in `scripts/pagespeed_check.py` and
+  `scripts/youtube_search.py` because it is visible in process listings; both print a warning
+  and accept `GOOGLE_API_KEY` or the new `--api-key-stdin`.
+
+## [2.7.0] - 2026-11-30
+
+### Added
+
+- **Stage 0 deterministic crawl, keyword discovery, and honesty validation scripts:**
+  - `scripts/crawl_site.py`: bounded, robots.txt-first (RFC 9309, 5xx fail-closed), SSRF-safe internal-link BFS crawler with `.xml.gz` bounded decompression and deterministic `crawl-summary.json` output.
+  - `scripts/keyword_discover.py`: offline-first Unicode on-site n-gram and question extractor from `crawl-summary.json` with opt-in `--autocomplete` (`search_volume: null` honesty stamp).
+  - `scripts/validate_audit_data.py`: fail-closed Level 1 honesty and fix-kit gate wired into `scripts/google_report.py` (weighted score math, strict `null` precision for unmeasured keywords, live assistant visibility allowlist, JSON-LD `</script>`/`<!--` breakout checks, and CSV formula checks).
+- **Upgraded executive reporting (`scripts/google_report.py`):**
+  - Editorial cover with radial SEO Health Score ring, 7-axis category radar SVG, 4 KPI tiles, executive takeaway, and optional white-label flags (`--prepared-by`, `--client-name`, `--accent-color`).
+  - Inline SVG body charts (Category Score Breakdown, 2x2 Effort-vs-Impact Quadrant, Severity Distribution, Keyword Opportunity & Intent Mix, PAA Question Coverage, AI Visibility vs. Domain Citation Gap).
+  - Self-contained offline Interactive HTML Workbench (`--format html`) with SHA-256 CSP, filters, search, copy buttons, light/dark toggle, and `localStorage` checklist export.
+  - Full-audit multi-sheet XLSX workbook (`--format xlsx` / `--format all`) with formula neutralization.
+- **Upgraded audit deliverables & references:** added `skills/seo-audit/references/audit-deliverables.md` and `skills/seo-geo/references/live-visibility-and-entity.md` covering Keyword Opportunities, PAA/Questions, Competitor Comparison, Content Gaps, Search & Entity Grounding Check (WebSearch Proxy) vs. Live Assistant Visibility Snapshot, Off-Site Entity Consistency, and numbered Ready-to-Paste Fix Kits (`fixes/`).
+- **Deterministic `PreToolUse` / `PostToolUse` security and cost guard (`hooks/pretool-guard.py`, `hooks/run-python-hook.js`, `hooks/hooks.json`):** enforces read-only PostHog `exec` queries, DataForSEO 80-tool budget/confirmation gates with automatic `PostToolUse` spend logging, and credential-store isolation across structured file and search tools.
+- **Credential status helpers:** added `extensions/profound/scripts/profound_auth.py` and `extensions/seranking/scripts/seranking_auth.py` (`--status`) and migrated Bing/IndexNow, Profound, and SE Ranking API keys out of `~/.claude/settings.json` into `~/.config/claude-seo/*.json`.
+- **Google updates ledger currency (`data/google-updates.json`):** added the completed November 2026 core update (Nov 10-24, 2026), the pre-announced December 2026 core update (Nov 24, 2026), and late-November Search Central documentation updates (`last_verified: 2026-11-30`).
+
+### Changed
+
+- **Subagent default model alignment (`opus` to `sonnet`):** moved 5 agents from `model: opus` to `model: sonnet` so all 20 specialist agents default to Sonnet for faster, lower-cost parallel `/seo audit` runs now that Stage 0 scripts carry deterministic extraction and validation (users can override `model:` per agent in `agents/`):
+  - `agents/seo-cluster.md`
+  - `agents/seo-content.md`
+  - `agents/seo-drift.md`
+  - `agents/seo-geo.md`
+  - `agents/seo-sxo.md`
+- **Audit orchestration (`skills/seo-audit/SKILL.md`):** wired Stage 0 fetch-once corpus sharing (`{domain}-audit/raw/`), compact per-agent findings persistence, and `seo-posthog` optional delegation.
+- **Packaging & dependency locking:** populated `[project].dependencies` in `pyproject.toml`, generated locked `uv.lock` (70 packages), raised Node.js minimum to 22+ in extension installers, and removed residual `curl | bash` / `irm | iex` commands.
+
+### Security
+
+- Hardened `hooks/pretool-guard.py`, `hooks/run-python-hook.js`, and `scripts/dataforseo_costs.py` to fail closed (exit 2) on missing Python, malformed/oversized stdin, corrupt configs/ledgers, negative/non-finite costs, duplicate `--query` flags, SQL comment/quote desync, ClickHouse `INTO OUTFILE` / external table functions, and `~username` / relative `CLAUDE_SEO_PROFILE_DIR` bypasses.
+- Hardened `hooks/validate-schema.py`, `scripts/schema_generate.py`, `scripts/parse_html.py`, `scripts/page_checks.py`, `scripts/render_page.py`, `scripts/url_safety.py`, `scripts/browser_proxy.py` (refusing unauthenticated upstream proxy credentials by default), `scripts/lighthouse_agentic.py` (`--local` behind `browser_proxy.py`), `scripts/google_auth.py`, `scripts/sync_flow.py`, `scripts/drift_report.py`, `scripts/agentic_fix.py`, and `scripts/verify_release.py` (`tree_sha256` and unlisted-file rejection).
+- Upgraded all credential writers and PowerShell installers to Windows SID-based pre-replace `icacls` (`*<SID>:F`) alongside POSIX `0o600`.
+- Hardened `.github/workflows/{ci,v2,windows-smoke}.yml` (`permissions: {}`, `persist-credentials: false`, SHA-pinned actions, redacted secret-scan, `hooks/**` Windows smoke trigger, and dynamic repository URL in `validate-ref`) and SHA-256-pinned `.devcontainer/devcontainer.json`.
+
+### Fixed
+
+- Fixed silent PSI/GSC/Inspection error swallowing, severity badge/card colors, cover `/100` labels, `chart_top_queries()` label placement, and `_review_pdf()` image-page checks in `scripts/google_report.py`.
+- Fixed async/chunked piped stdin `EAGAIN` handling and Windows Store / winget `WindowsApps` Python detection in `hooks/run-python-hook.js`.
+- Fixed plugin-mode skill installation for `profound` and `seranking` extensions and updated `SECURITY.md` to reflect current controls and residual hook boundaries.
+
+## [2.6.3] - 2026-11-26
+
+Fixes release: 36 community fixes, three dependency updates and maintainer follow-ups. No new
+features.
+
+### Changed
+
+- **Matomo landing pages count entrances.** In `top_pages` and `pages`, `visits` is now the
+  number of visits that started on the page and `unique_visitors` the visitors who entered
+  there. Both keys used to count every visit that included the page, so the numbers drop and
+  the order changes. (#469)
+- **The Matomo organic report names `API.get` as its `method`** (it was `VisitsSummary.get`),
+  and a daily `pageviews` value can be `null`. (#506)
+- **`domain_history.py` takes a bare domain only.** A URL, a path or a trailing slash
+  (`https://example.com`, `example.com/`) exits with code 2, and `domain` in the output is the
+  IDNA A-label (`xn--...`), not the spelling that was passed. (#471)
+- **Search Console `--days` counts whole dates back from the data-lag cutoff.** The default
+  request covers 28 dates instead of 26, so its window starts two days earlier and default
+  totals run a little higher than before. `--days 1` and `--days 2` no longer send an inverted
+  range, `--end-date` without `--start-date` is honoured, and `--days 0` exits with code 2
+  before any request. An explicit start date still overrides the day count. (#475)
+- **`pagespeed_check.py` exits with code 1 when Lighthouse reports a runtime error** inside a
+  successful PageSpeed response. The error is in `error`; with `--json` the categories and
+  field data that were returned are kept. (#507)
+- **A field CLS percentile from PageSpeed is always read in hundredths.** A percentile of 1
+  is 0.01, not 1.0. A drift baseline captured earlier with such a value shows one improvement
+  on the next comparison. (#480)
+- **Drift reads every robots meta tag.** A baseline that stored only the last of several tags
+  can report `noindex_added` once on the next comparison: the noindex is real, it was only not
+  recorded before. (#486)
+- **Sitemap `totals.invalid_locs` counts page URLs only.** Invalid child-sitemap locations of a
+  sitemap index are no longer added to it; each index still reports its own
+  `invalid_loc_count`. (#502)
+- **Bing backlink discovery marks a later page as partial**, including the last page, when the
+  pages before it were not read. Only page 0 of a one-page result is complete. (#483)
+- **The unknown-path check in `agentic_check.py` passes on 404 or 410 only.** A 401, 403, 429
+  or 5xx answer is reported as inconclusive with its error, not as a working missing-page
+  response. The `http-404` check is now titled "Unknown URLs report missing content" and its
+  data can carry `inconclusive` and `error`. (#508)
+- **UCP profile validation follows the specification:** `payment_handlers` must be present as
+  an object, empty registries are accepted, `capabilities` may be omitted, and a version that
+  is not a real calendar date is an error. `missing-capabilities` is no longer emitted and an
+  empty `services` no longer gives `missing-services`. New issue codes:
+  `missing-payment-handlers`, `payment-handlers-not-an-object`, `capabilities-not-an-object`
+  and `version-not-a-date`. (#512, #513)
+- **Matomo `totals.pageviews` can be `null`** when the instance returns no page-view metric. It
+  was filled with the action count before. (#506)
+- **GA4 `totals.users` can be `null`** when the period aggregate cannot be fetched; the daily
+  and landing-page data are still returned, with `totals_error`. Sessions and page views come
+  from the same aggregate query, and `avg_daily_sessions` divides by the days requested, not
+  by the days that had data. (#468)
+- **robots.txt groups follow RFC 9309.** A `Sitemap` line or another non-rule record no longer
+  ends a user-agent group, which can change which rules `agentic_check.py` applies to a
+  crawler and where `agentic_fix.py` places `Content-Signal`. (#505)
+- **An HSTS header with a valued `includeSubDomains` fails the HSTS grade** and the preload
+  check. (#503)
+- **Dependencies:** `idna` is now a declared requirement (it was already installed through
+  `requests`), and the floors of `htmldate` (1.11.0), `playwright` (1.65.1) and `numpy`
+  (2.4.6) are raised. A changed `requirements.txt` rebuilds the tool's virtual environment on
+  the next run. (#471; floors by Dependabot, #492, #493, #494)
+- **Community integrations:** `docs/COMMUNITY-INTEGRATIONS.md` lists claude-seo-cloro
+  (issue #453, rbatista191) and claude-seo-goanyapi (issue #422, shineforever).
+
+### Fixed
+
+- **Install:** seo-cockpit installs and updates without a GitHub SSH key. Its marketplace
+  source is the full HTTPS URL instead of the `owner/repo` shorthand, which Claude Code clones
+  over SSH. (issue #529, reported by ancestraljoe; first proposed by qangggggg in #417)
+- **GA4:** device and country reports print their breakdown rows in text mode instead of an
+  organic summary full of zeros. (#467, Afloat16)
+- **GA4:** the user total of an organic report is a period-wide distinct count from an
+  aggregate query, so returning visitors are not counted once per active day, and daily
+  averages include days without traffic. (#468, Afloat16)
+- **Search Console:** quick wins are chosen from every returned query row before the limit of
+  20, so eligible queries no longer disappear when the 200 rows with the most impressions rank
+  outside positions 4 to 10. (#473, Afloat16)
+- **Search Console:** `--days` requests the number of dates asked for; see Changed.
+  (#475, Afloat16)
+- **Search Console:** query and URL Inspection errors are classified by the real HTTP status.
+  A `403` inside a property URL or a message no longer turns a rate limit, a server error or
+  a timeout into "Permission denied". (#478, Afloat16)
+- **Report:** when Search Console totals are incomplete, the cover, summary and performance
+  cards label them as sums of the returned rows and say that site-wide totals are
+  unavailable. (#474, Afloat16)
+- **Report:** the Excel workbook keeps PageSpeed scores as the script wrote them, so a score of
+  1 out of 100 stays 1 and is coloured as failing instead of becoming 100, and CrUX rows keep
+  their good, needs-improvement and poor ratings. (#485, Afloat16)
+- **Indexing API:** a publish receipt shows the timestamp of the requested update or deletion,
+  not an older notification of the other type. (#477, Afloat16)
+- **Keyword Planner:** keyword ideas follow Google Ads continuation pages up to the requested
+  limit instead of stopping at a short first page. (#481, Afloat16)
+- **PageSpeed:** a field CLS percentile of 1 is reported as 0.01, for URL and origin data.
+  (#480, Afloat16)
+- **PageSpeed:** a Lighthouse runtime failure inside a successful response is reported as an
+  error, with the API key removed from the message. (#507, Afloat16)
+- **Bing:** a requested later page of backlink discovery stays marked partial and keeps its
+  link details. (#483, Afloat16)
+- **Matomo:** organic landing pages are ranked and counted by entry visits, so pages reached
+  later in a session no longer displace the pages where sessions started. (#469, Afloat16)
+- **Matomo:** page views come from the Actions metrics through `API.get`. Downloads and
+  outlinks are no longer counted as page views. (#506, Afloat16)
+- **Shopify:** a resumed crawl reuses stored records only for URLs that the current store
+  still lists and allows. Pages from another store, a removed sitemap entry or a newly
+  excluded path no longer reach the summary and the sample. (#470, Afloat16)
+- **Domain history:** internationalized domain names are converted to their IDNA form before
+  the WHOIS query, for the system client and the socket fallback alike, and a malformed domain
+  argument is rejected with a plain error before anything is queried. (#471, Afloat16)
+- **Schema:** offers, return policies, shipping details and loyalty price specifications that
+  are linked by `@id` inside the page are resolved before validation, so valid linked nodes no
+  longer give missing-type or missing-field findings. Unresolved and ambiguous references are
+  still reported. (#472, Afloat16)
+- **Schema:** `Course` markup, alone or in a Course list, is no longer failed as a retired
+  type. Google retired Course Info, not the Course type. (#504, Afloat16)
+- **Schema:** `NaN`, `Infinity` and `-Infinity` in JSON-LD are rejected as invalid JSON by the
+  HTML parser and the page checks, and valid blocks next to them are kept. (#490, Afloat16)
+- **Page checks:** resource URLs are resolved against the document base before the
+  mixed-content check, which catches relative scripts and styles that load over HTTP on an
+  HTTPS page. (#479, Afloat16)
+- **Page checks:** a script counts as JSON-LD only when its type is exactly
+  `application/ld+json` (any case, parameters ignored), so lookalike types no longer give
+  false invalid-JSON-LD findings. (#488, Afloat16)
+- **Parser:** all `robots` meta tags of a page are combined. A later permissive or empty tag
+  no longer hides an earlier `noindex` from drift checks or a page-level `nofollow` from
+  backlink verification. (#486, Afloat16)
+- **Preload:** the speculation-rules bonus is given only for a rule set that parses and holds
+  at least one rule, or for the `Speculation-Rules` header. Malformed JSON and empty action
+  lists no longer score. (#489, Afloat16)
+- **Sitemap:** fractional seconds are kept when the oldest and newest `lastmod` values are
+  chosen, with any timezone offset. (#491, Afloat16)
+- **Sitemap:** Unicode and Punycode spellings of one host are compared as the same host, which
+  removes false cross-host warnings and duplicate URLs for internationalized domains.
+  (#496, Afloat16)
+- **Sitemap:** invalid child-sitemap locations no longer inflate the page-URL total.
+  (#502, Afloat16)
+- **Drift:** a change in the order of independent JSON-LD blocks is no longer reported as a
+  schema change. Stored baselines work as they are; order inside a block and real data
+  changes still count. (#509, Afloat16)
+- **Transport:** an HSTS header whose `includeSubDomains` directive carries a value is graded
+  as invalid, as browsers treat it, and no longer passes the preload check. (#503, Afloat16)
+- **Agent readiness:** robots.txt user-agent groups stay intact across `Sitemap` and other
+  non-rule records, as RFC 9309 defines, so crawler access findings and Content-Signal drafts
+  read the same groups. (#505, Afloat16)
+- **Agent readiness:** an authentication, rate-limit or server error on the unknown-path
+  probe is reported as inconclusive instead of passing as a correct missing-page response.
+  (#508, Afloat16)
+- **Content:** phrase matching in `content_quality.py` works across line wraps, repeated or
+  non-breaking spaces and typographic apostrophes. (#497, Afloat16)
+- **Content:** `content_humanize.py` keeps Markdown indentation and two-space line breaks.
+  Only double spaces between two words are tidied. (#501, divya0795)
+- **Content:** named Markdown footnotes such as `[^source]` count as citation markers in
+  `content_verify.py`. (#511, Afloat16)
+- **Content:** claim verification checks overlapping matches once per pattern, which keeps
+  drafts with many statistics fast. (#482, Afloat16)
+- **UCP:** a minimal discovery profile with empty registries and no `capabilities` no longer
+  gets missing-service and missing-capability errors, and `payment_handlers` is checked.
+  (#512, Afloat16)
+- **UCP:** malformed or impossible version dates and non-string component versions are
+  rejected. (#513, Afloat16)
+- `scripts/shopify_crawl.py` and `scripts/parse_html.py` keep their executable bit.
+- The description of `verify_release.py` no longer promises a check for files that the
+  manifest does not list. The script never made one, and a virtual environment or an editor
+  folder would fail it. (follow-up to #461)
 
 ## [2.6.2] - 2026-11-15
 

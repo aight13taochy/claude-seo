@@ -110,14 +110,14 @@ def check_script_refs(files, texts):
 
     The lookbehind skips path-qualified mentions such as
     ``extensions/banana/scripts/edit.py`` (checked via their own full path elsewhere).
-    ``research/`` notes, ``CHANGELOG.md``, and ``.github/`` templates are
-    historical/example carriers.
+    ``research/`` notes, ``docs/archive/`` dated snapshots, ``CHANGELOG.md``,
+    and ``.github/`` templates are historical/example carriers.
     """
     pat = re.compile(r'(?<![\w/])scripts/([A-Za-z0-9_]+\.py)\b')
     errors = []
     mentioned = set()
     for f in texts:
-        if f.startswith(("research/", ".github/")) or f == "CHANGELOG.md" or f in SELF_DOC:
+        if f.startswith(("research/", ".github/", "docs/archive/")) or f == "CHANGELOG.md" or f in SELF_DOC:
             continue
         ext_root = extension_root(f)
         for m in sorted(set(pat.findall(read(f)))):

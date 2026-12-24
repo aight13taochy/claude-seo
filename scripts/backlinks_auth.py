@@ -2,13 +2,13 @@
 """
 Backlink API credential management for Claude SEO.
 
-Loads and validates credentials for Moz Link Explorer API,
-Bing Webmaster Tools API, and Common Crawl web graphs.
+Loads and validates credentials for the Bing Webmaster Tools API
+and Common Crawl web graphs.
 Supports config file and environment variable fallbacks.
 
 Usage:
     python backlinks_auth.py --check                  # Check all credentials
-    python backlinks_auth.py --check moz              # Check specific service
+    python backlinks_auth.py --check bing             # Check specific service
     python backlinks_auth.py --check --json            # JSON output
     python backlinks_auth.py --setup                   # Show setup instructions
     python backlinks_auth.py --tier                    # Show detected credential tier
@@ -17,8 +17,10 @@ Usage:
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 from typing import Optional
 
 # Import SSRF protection from the canonical url_safety module.
@@ -57,55 +59,87 @@ CACHE_DIR = os.path.expanduser("~/.cache/claude-seo/commoncrawl")
 
 # Which services need which auth type
 SERVICE_AUTH = {
-    "moz": "api_key",
     "bing": "api_key",
-    "keywordseverywhere": "api_key",
     "commoncrawl": "none",
     "verify": "none",
 }
 
 # Human-readable service names
 SERVICE_NAMES = {
-    "moz": "Moz Link Explorer API",
     "bing": "Bing Webmaster Tools API",
-    "keywordseverywhere": "Keywords Everywhere (Open PageRank)",
     "commoncrawl": "Common Crawl Web Graph",
     "verify": "Backlink Verification Crawler",
 }
 
 
+_WINDOWS_SID_RE = re.compile(r"S-\d-\d+(?:-\d+)+")
+
+
+def _get_windows_current_user_sid() -> Optional[str]:
+    """Resolve the current Windows user SID via `whoami /user /fo csv /nh`."""
+    if os.name != "nt":
+        return None
+    env_sid = os.environ.get("CLAUDE_SEO_WIN_SID", "").strip()
+    if env_sid and _WINDOWS_SID_RE.fullmatch(env_sid):
+        return env_sid
+    try:
+        result = subprocess.run(
+            ["whoami", "/user", "/fo", "csv", "/nh"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if result.returncode == 0 and getattr(result, "stdout", None):
+            match = _WINDOWS_SID_RE.search(result.stdout)
+            if match:
+                return match.group(0)
+    except Exception:
+        pass
+    return None
+
+
 def _restrict_to_current_user_windows(path: str) -> None:
-    """Best-effort Windows ACL restriction to the current user (issue #290).
+    """Best-effort Windows ACL restriction to the current user by SID (issue #290).
 
     POSIX mode bits (``chmod``/``fchmod``) are meaningless on Windows: NTFS
     access control is ACL-based, so forcing ``0o600`` there does not actually
-    stop other local accounts from reading the file. ``icacls`` is the
-    closest equivalent. Failures (missing binary, non-NTFS volume, a
-    restricted shell) are swallowed with a logged warning rather than
-    aborting the credential write or load; POSIX users never reach this
-    function at all, since it is a no-op there.
+    stop other local accounts from reading the file. ``icacls`` with the
+    current user's SID (``*<SID>:F``) is the closest equivalent and works
+    across renamed, domain, or localized accounts. Falls back to USERNAME
+    only when SID lookup fails.
     """
     if os.name != "nt":
         return
-    user = os.environ.get("USERNAME", "").strip()
-    if not user:
-        print(
-            f"Warning: USERNAME is not set; could not restrict {path} to the current user",
-            file=sys.stderr,
-        )
-        return
+    sid = _get_windows_current_user_sid()
+    if sid:
+        grantee = f"*{sid}:F"
+        label = sid
+    else:
+        user = os.environ.get("USERNAME", "").strip()
+        if not user:
+            print(
+                f"Warning: could not resolve current user SID and USERNAME is not set; "
+                f"could not restrict {path} to the current user",
+                file=sys.stderr,
+            )
+            return
+        domain = os.environ.get("USERDOMAIN", "").strip()
+        principal = f"{domain}\\{user}" if domain else user
+        grantee = f"{principal}:F"
+        label = principal
     try:
         result = subprocess.run(
-            ["icacls", path, "/inheritance:r", "/grant:r", f"{user}:F"],
+            ["icacls", path, "/inheritance:r", "/grant:r", grantee],
             check=False,
             capture_output=True,
             text=True,
             timeout=10,
         )
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
+            detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "").strip()
             print(
-                f"Warning: icacls could not restrict {path} to {user} "
+                f"Warning: icacls could not restrict {path} to {label} "
                 f"(exit {result.returncode}): {detail}",
                 file=sys.stderr,
             )
@@ -117,35 +151,41 @@ def _restrict_to_current_user_windows(path: str) -> None:
 
 
 def _write_secure_json(path: str, data: dict) -> None:
-    """Write ``data`` to ``path`` as JSON with hardened, non-world-readable permissions.
+    """Write ``data`` to ``path`` as 0600 JSON atomically.
 
-    Mirrors ``google_auth.py``'s ``_save_oauth_token`` write pattern:
-        1. Pre-chmod any existing file (closes a legacy umask=022 window).
-        2. ``os.open`` with explicit mode 0o600 (applies only to newly
-           created files; ignored by the OS when the file already exists).
-        3. ``os.fchmod`` on the open fd to *force* 0o600 even if the file
-           pre-existed at step 2; defeats the os.path.exists()/os.open()
-           TOCTOU race where an external writer could install a 0o644 file
-           between the two calls.
-        4. On Windows, a best-effort ``icacls`` restriction, since steps 2-3
-           are a no-op there (issue #290).
-
-    The file is never world-readable, even briefly.
+    Stages to a same-directory temp file, applies 0o600 on POSIX and a
+    SID-based NTFS ACL on Windows BEFORE ``os.replace`` so the credential
+    file is never world-readable or half-written even briefly.
     """
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
     if os.path.exists(path):
         _chmod_quiet(path, 0o600)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    fd = os.open(path, flags, 0o600)
+
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".backlinks-api.", suffix=".json")
     try:
         fchmod = getattr(os, "fchmod", None)
         if fchmod is not None:
-            fchmod(fd, 0o600)
-    except OSError:
-        pass  # FS may not support fchmod (e.g. some Windows filesystems)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, indent=2)
-    _restrict_to_current_user_windows(path)
+            try:
+                fchmod(fd, 0o600)
+            except OSError:
+                pass  # FS may not support fchmod (e.g. some Windows filesystems)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        _chmod_quiet(tmp_path, 0o600)
+        _restrict_to_current_user_windows(tmp_path)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def save_config(config: dict) -> None:
@@ -162,14 +202,12 @@ def load_config() -> dict:
     variables.
 
     Returns:
-        Dictionary with keys: moz_api_key, bing_api_key,
-        bing_verified_sites, commoncrawl_cache_dir.
+        Dictionary with keys: bing_api_key, bing_verified_sites,
+        commoncrawl_cache_dir.
     """
     config = {
-        "moz_api_key": None,
         "bing_api_key": None,
         "bing_verified_sites": [],
-        "keywordseverywhere_api_key": None,
         "commoncrawl_cache_dir": CACHE_DIR,
     }
 
@@ -189,14 +227,8 @@ def load_config() -> dict:
             print(f"Warning: Could not read config file: {e}", file=sys.stderr)
 
     # Environment variable fallbacks
-    if not config["moz_api_key"]:
-        config["moz_api_key"] = os.environ.get("MOZ_API_KEY")
-
     if not config["bing_api_key"]:
         config["bing_api_key"] = os.environ.get("BING_WEBMASTER_API_KEY")
-
-    if not config["keywordseverywhere_api_key"]:
-        config["keywordseverywhere_api_key"] = os.environ.get("KEYWORDSEVERYWHERE_API_KEY")
 
     # Expand cache dir path
     config["commoncrawl_cache_dir"] = os.path.expanduser(
@@ -211,7 +243,7 @@ def check_credentials(service: str) -> dict:
     Validate credentials for a specific backlink data service.
 
     Args:
-        service: One of 'moz', 'bing', 'commoncrawl', 'verify'.
+        service: One of 'bing', 'commoncrawl', 'verify'.
 
     Returns:
         Dictionary with:
@@ -229,25 +261,7 @@ def check_credentials(service: str) -> dict:
 
     config = load_config()
 
-    if service == "moz":
-        api_key = config.get("moz_api_key")
-        if api_key:
-            result["available"] = True
-            result["method"] = "api_key_configured"
-            result["verified"] = False
-            result["note"] = (
-                "Moz credentials are configured but not live-verified by --check. "
-                "Run a Moz command such as `python scripts/moz_api.py metrics "
-                "example.com --json` to test quota and permissions."
-            )
-        else:
-            result["error"] = (
-                "No Moz API key found. Set MOZ_API_KEY environment variable "
-                f"or add 'moz_api_key' to {CONFIG_PATH}\n"
-                "         Sign up free at https://moz.com/products/api"
-            )
-
-    elif service == "bing":
+    if service == "bing":
         api_key = config.get("bing_api_key")
         if api_key:
             result["available"] = True
@@ -271,23 +285,6 @@ def check_credentials(service: str) -> dict:
                 "No Bing Webmaster API key found. Set BING_WEBMASTER_API_KEY "
                 f"environment variable or add 'bing_api_key' to {CONFIG_PATH}\n"
                 "         Get free key at https://www.bing.com/webmasters"
-            )
-
-    elif service == "keywordseverywhere":
-        api_key = config.get("keywordseverywhere_api_key")
-        if api_key:
-            result["available"] = True
-            result["method"] = "api_key_configured"
-            result["verified"] = False
-            result["note"] = (
-                "Keywords Everywhere credentials are configured but not live-verified by --check. "
-                "Run `python scripts/keywordseverywhere_api.py rank example.com --json` to test."
-            )
-        else:
-            result["error"] = (
-                "No Keywords Everywhere API key found. Set KEYWORDSEVERYWHERE_API_KEY "
-                f"environment variable or add 'keywordseverywhere_api_key' to {CONFIG_PATH}\n"
-                "         Get a key from your Keywords Everywhere dashboard"
             )
 
     elif service == "commoncrawl":
@@ -327,80 +324,46 @@ def detect_tier() -> dict:
     Detect the backlink credential tier available.
 
     Tier 0: No API keys (Common Crawl + Verification Crawler always available)
-    Tier 1: Moz API key configured
-    Tier 2: Moz + Bing configured
-    Tier 3: All + DataForSEO MCP available (checked externally)
+    Tier 1: Bing Webmaster API key configured
+    Tier 2: + DataForSEO MCP available (checked externally)
 
     Returns:
         Dictionary with tier, description, capabilities, missing.
     """
     config = load_config()
 
-    has_moz = bool(config.get("moz_api_key"))
     has_bing = bool(config.get("bing_api_key"))
-    has_kwe = bool(config.get("keywordseverywhere_api_key"))
 
-    if has_moz and has_bing:
+    if has_bing:
         return {
-            "tier": 2,
-            "description": "Full Free (Moz + Bing + Common Crawl + Verify)",
+            "tier": 1,
+            "description": "Full Free (Bing + Common Crawl + Verify)",
             "capabilities": [
-                "Moz DA/PA/Spam Score (any domain)",
-                "Moz referring domains and anchors",
                 "Bing inbound links (verified sites)",
                 "Bing comparison between registered properties",
                 "Common Crawl domain-level graph",
                 "Backlink verification crawler",
-            ] + (["Keywords Everywhere Open PageRank (0-10 domain rank)"] if has_kwe else []),
+            ],
             "missing": "Add DataForSEO extension for premium backlink data (paid)",
         }
-    elif has_moz:
-        return {
-            "tier": 1,
-            "description": "Moz Only (Moz + Common Crawl + Verify)",
-            "capabilities": [
-                "Moz DA/PA/Spam Score (any domain)",
-                "Moz referring domains and anchors",
-                "Common Crawl domain-level graph",
-                "Backlink verification crawler",
-            ] + (["Keywords Everywhere Open PageRank (0-10 domain rank)"] if has_kwe else []),
-            "missing": (
-                "Add Bing Webmaster API key for registered-property link data. "
-                "Free at https://www.bing.com/webmasters"
-            ),
-        }
-    else:
-        return {
-            "tier": 0,
-            "description": "Basic (Common Crawl + Verify only)",
-            "capabilities": [
-                "Common Crawl domain-level graph (PageRank, in-degree)",
-                "Backlink verification crawler",
-            ] + (["Keywords Everywhere Open PageRank (0-10 domain rank)"] if has_kwe else []),
-            "missing": (
-                "Add Moz API key for DA/PA and spam scoring. "
-                "Free at https://moz.com/products/api (2,500 rows/month). "
-                "Or add a Keywords Everywhere key for a lightweight 0-10 domain rank fallback."
-            ),
-        }
-
-
-def get_moz_api_key() -> Optional[str]:
-    """Get the Moz API key from config or environment."""
-    config = load_config()
-    return config.get("moz_api_key")
+    return {
+        "tier": 0,
+        "description": "Basic (Common Crawl + Verify only)",
+        "capabilities": [
+            "Common Crawl domain-level graph (PageRank, in-degree)",
+            "Backlink verification crawler",
+        ],
+        "missing": (
+            "Add Bing Webmaster API key for registered-property link data. "
+            "Free at https://www.bing.com/webmasters"
+        ),
+    }
 
 
 def get_bing_api_key() -> Optional[str]:
     """Get the Bing Webmaster API key from config or environment."""
     config = load_config()
     return config.get("bing_api_key")
-
-
-def get_keywordseverywhere_api_key() -> Optional[str]:
-    """Get the Keywords Everywhere API key from config or environment."""
-    config = load_config()
-    return config.get("keywordseverywhere_api_key")
 
 
 def get_bing_verified_sites() -> list:
@@ -432,34 +395,7 @@ TIER 0: ALWAYS AVAILABLE (no setup needed)
 
   These work immediately with no configuration.
 
-TIER 1: MOZ API (free signup, 2,500 rows/month)
--------------------------------------------------
-  1. Go to https://moz.com/products/api
-  2. Click "Start your free 30-day trial" or "Get Free Access"
-     (Free tier continues after trial with 2,500 rows/month)
-  3. A valid credit card is required at signup but will NOT be charged
-  4. After signup, go to https://moz.com/products/api/keys
-  5. Copy your API credentials. Claude SEO accepts either:
-     - a token-style key (looks like: mozscape-xxxxxxxx)
-     - free-tier accessId:secret credentials, raw or base64 encoded
-
-  Configure:
-    export MOZ_API_KEY="mozscape-xxxxxxxx"
-    # or: export MOZ_API_KEY="accessId:secret"
-
-  Or save to """ + CONFIG_PATH + """:
-    {
-      "moz_api_key": "mozscape-xxxxxxxx"
-    }
-
-  Provides: Domain Authority, Page Authority, Spam Score, link counts,
-            referring domains, anchor text distribution (any domain).
-  Rate limit: 1 request per 10 seconds.
-  Note: `--check moz` reports whether credentials are configured; run
-        `python scripts/moz_api.py metrics example.com --json` for a live
-        permission/quota test.
-
-TIER 2: + BING WEBMASTER TOOLS API (free, verified sites)
+TIER 1: + BING WEBMASTER TOOLS API (free, verified sites)
 -----------------------------------------------------------
   1. Go to https://www.bing.com/webmasters
   2. Sign in with Microsoft account
@@ -469,7 +405,6 @@ TIER 2: + BING WEBMASTER TOOLS API (free, verified sites)
 
   Add to """ + CONFIG_PATH + """:
     {
-      "moz_api_key": "mozscape-xxxxxxxx",
       "bing_api_key": "your-bing-api-key",
       "bing_verified_sites": ["example.com", "other-site.com"]
     }
@@ -481,26 +416,7 @@ TIER 2: + BING WEBMASTER TOOLS API (free, verified sites)
             competitor backlink comparison (unique feature!).
   Limitation: Only works for verified sites + their competitors.
 
-OPTIONAL: KEYWORDS EVERYWHERE / OPEN PAGERANK (free signup, single-metric fallback)
---------------------------------------------------------------------------------------
-  1. Sign in to the Keywords Everywhere dashboard (formerly OpenPageRank)
-  2. Copy your API key (format: opr_live_xxxxxxxxxxxxxxxx)
-  3. Verify current pricing/credit terms in the dashboard before relying on it --
-     not independently confirmed here.
-
-  Configure:
-    export KEYWORDSEVERYWHERE_API_KEY="opr_live_xxxxxxxxxxxxxxxx"
-
-  Or add to """ + CONFIG_PATH + """:
-    {
-      "keywordseverywhere_api_key": "opr_live_xxxxxxxxxxxxxxxx"
-    }
-
-  Provides: A single 0-10 domain rank score, up to 100 domains per request.
-  No referring domains, anchors, or top pages -- use Moz for those. A
-  lightweight Profile Overview fallback when Moz isn't configured.
-
-PREMIUM: DATAFORSEO EXTENSION (paid, most comprehensive)
+TIER 2: + DATAFORSEO EXTENSION (paid, most comprehensive)
 ----------------------------------------------------------
   For full commercial-grade backlink data, install the DataForSEO extension:
     ./extensions/dataforseo/install.sh
@@ -511,7 +427,7 @@ PREMIUM: DATAFORSEO EXTENSION (paid, most comprehensive)
 VERIFY CONFIGURATION:
   python scripts/backlinks_auth.py --check
   python scripts/backlinks_auth.py --tier
-  `--check` is configuration-only for Moz/Bing and does not claim live
+  `--check` is configuration-only for Bing and does not claim live
   verification unless a specific API query has been run.
 """)
 
@@ -525,7 +441,7 @@ def main():
         nargs="?",
         const="all",
         metavar="SERVICE",
-        help="Check credentials. Optionally specify: moz, bing, keywordseverywhere, commoncrawl, verify",
+        help="Check credentials. Optionally specify: bing, commoncrawl, verify",
     )
     parser.add_argument(
         "--setup",

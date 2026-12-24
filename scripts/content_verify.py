@@ -21,7 +21,7 @@ A marker counts only inside the claim's own sentence, or in a
 sentences away does not cite the claim.
 
 - A markdown/HTML link: `[Source](https://…)`
-- A footnote-style reference: `[^1]` or `[1]`
+- A footnote-style reference: `[^source]`, `[^1]`, or `[1]`
 - An inline attribution to a named source: "per Gartner", "according to
   Forrester", "according to a Stanford study" (a capitalised name must
   follow, after an optional article; "according to a survey" and "per day"
@@ -69,6 +69,8 @@ import argparse
 import json
 import re
 import sys
+from bisect import bisect_right
+from heapq import merge
 from pathlib import Path
 
 # Claim patterns. Each is (regex, label). Order matters: first match
@@ -83,7 +85,7 @@ _CLAIM_PATTERNS: tuple[tuple[re.Pattern, str], ...] = (
      "statistic"),
     # "%" is not a word character, so a trailing \b never matched before a
     # space or period: "rose 40% per year." produced no claim at all.
-    (re.compile(r"\b\d+(?:\.\d+)?\s*%(?!\w)"), "statistic"),
+    (re.compile(r"\b\d+(?:\.\d+)?\s*%"), "statistic"),
     (re.compile(r"\$\s?\d+(?:\.\d+)?\s*(?:million|billion|trillion|k|M|B)\b",
                 re.IGNORECASE), "quantity"),
     (re.compile(r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\s+\w+", re.IGNORECASE),
@@ -119,7 +121,7 @@ _CLAIM_PATTERNS: tuple[tuple[re.Pattern, str], ...] = (
 _CITATION_PATTERNS: tuple[re.Pattern, ...] = (
     re.compile(r"\[[^\]]+\]\(https?://[^)]+\)"),  # markdown link
     re.compile(r"<a\s+[^>]*href=[\"']https?://[^\"']+[\"']", re.IGNORECASE),  # HTML link
-    re.compile(r"\[\^?\d+\]"),  # footnote-style [1] or [^1]
+    re.compile(r"\[(?:\^[^\[\]\s]+|\d+)\]"),  # named/numeric footnotes or [1]
     re.compile(r"@type[\"']?\s*:\s*[\"']Citation[\"']"),  # schema.org Citation
     re.compile(r"(?i:\b(?:source|sources|via|see\s+also)\s*:)\s*\S"),
     re.compile(r"(?i:\bcited\s+(?:in|by))\s+\S"),
@@ -167,40 +169,80 @@ def _first_citation(snippet: str) -> str | None:
     return None
 
 
-def _citation_for(text: str, spans: list[tuple[int, int]], position: int) -> str | None:
+# A marker further than this from the claim does not cite it, even inside
+# the same sentence: a run-on paragraph with no capital after its periods is
+# one "sentence" to the splitter above.
+_CITATION_WINDOW = 200
+
+
+def _citation_for(
+    text: str,
+    spans: list[tuple[int, int]],
+    position: int,
+    starts: list[int] | None = None,
+    window: int = _CITATION_WINDOW,
+) -> str | None:
     """Return the citation for the claim at ``position``, or None.
 
-    Looks in the claim's own sentence, then in the next sentence only when
-    that sentence is a "Source:"-style attribution line.
+    Looks in the claim's own sentence, within ``window`` characters of the
+    claim, then in the next sentence only when that sentence is a
+    "Source:"-style attribution line. ``starts`` (the sentence start offsets)
+    lets a caller with many claims find each sentence by bisection instead of
+    scanning every sentence per claim.
     """
-    for i, (start, end) in enumerate(spans):
-        if start <= position < end:
-            found = _first_citation(text[start:end])
-            if found:
-                return found
-            if i + 1 < len(spans):
-                nxt = text[spans[i + 1][0]:spans[i + 1][1]]
-                if _SOURCE_LINE_RE.match(nxt):
-                    return nxt.strip()[:80]
-            return None
+    position = int(position)
+    if starts is None:
+        starts = [s for s, _ in spans]
+    i = bisect_right(starts, position) - 1
+    if i < 0:
+        return None
+    start, end = spans[i]
+    if not start <= position < end:
+        return None
+    found = _first_citation(text[max(start, position - window):min(end, position + window)])
+    if found:
+        return found
+    if i + 1 < len(spans):
+        nxt = text[spans[i + 1][0]:spans[i + 1][1]]
+        if _SOURCE_LINE_RE.match(nxt):
+            return nxt.strip()[:80]
     return None
+
+
+def _has_citation_near(text: str, position: int, window: int = _CITATION_WINDOW) -> str | None:
+    """Return the citation that covers the claim at ``position``, or None.
+
+    Same rule as :func:`extract_claims`: the claim's own sentence, within
+    ``window`` characters, or a "Source:" line right after it.
+    """
+    return _citation_for(text, _sentence_spans(text), position, window=window)
 
 
 def extract_claims(text: str) -> list[dict]:
     """Find every claim-like span; mark whether each has a nearby citation."""
     found_spans: list[tuple[int, int, str]] = []
     for pattern, label in _CLAIM_PATTERNS:
+        added_spans: list[tuple[int, int, str]] = []
+        occupied = 0
         for m in pattern.finditer(text):
+            start, end = m.span()
             # Skip if an earlier (more specific) pattern already covered
             # this span; prevents 47% double-counting as statistic + quantity.
-            if any(s <= m.start() < e or s < m.end() <= e for s, e, _ in found_spans):
+            # Both finditer and retained spans are ordered. Visit each prior
+            # span at most once per pattern instead of rescanning the full
+            # claim list for every match in a long draft.
+            while occupied < len(found_spans) and found_spans[occupied][1] <= start:
+                occupied += 1
+            if occupied < len(found_spans) and found_spans[occupied][0] < end:
                 continue
-            found_spans.append((m.start(), m.end(), label))
+            added_spans.append((start, end, label))
+        found_spans = list(merge(found_spans, added_spans))
 
     sentences = _sentence_spans(text)
+    starts = [s for s, _ in sentences]
     claims: list[dict] = []
-    for start, end, label in sorted(found_spans):
-        cite = _citation_for(text, sentences, start)
+    for start, end, label in found_spans:
+        cite = _citation_for(text, sentences, start, starts)
         claims.append({
             "text": text[start:end].strip(),
             "kind": label,

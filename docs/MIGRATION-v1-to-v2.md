@@ -67,14 +67,11 @@ releases are documented in [../CHANGELOG.md](../CHANGELOG.md).
 | `python3 scripts/schema_ecommerce_validate.py` | Product schema policy validator (hasMerchantReturnPolicy, shippingDetails, MemberProgram, EU energy class, ProductGroup) |
 | `skills/seo-schema/references/deprecated-types-2024-2026.md` | Reference: every retired rich-result type with its replacement |
 
-### AI search + 5 new extensions (Phase E)
+### AI search + new extensions (Phase E)
 
 | New | What it does |
 |---|---|
 | `python3 scripts/parasite_risk.py` | Site-reputation-abuse risk scanner per Nov 2024 Google policy |
-| `extensions/ahrefs/` | Official `@ahrefs/mcp` server wired into Claude Code |
-| `extensions/seranking/` | AI Share-of-Voice across ChatGPT/Gemini/Perplexity/AI Overviews/AI Mode |
-| `extensions/profound/` | Time-series LLM citation tracker |
 | `extensions/bing-webmaster/` | Bing Webmaster + IndexNow unified |
 | `extensions/unlighthouse/` | MIT multi-page Lighthouse runner |
 | `skills/seo-geo/references/llmstxt-evidence.md` | Evidence-based reframe: llms.txt is not a citation lever |
@@ -135,9 +132,10 @@ silently allow private-IP fetches.
 ### 2. `seo-schema` flags retired rich-result types as Critical
 
 If your generated JSON-LD includes `@type: ClaimReview`, `Vehicle`,
-`EstimatedSalary`, `LearningVideo`, `SpecialAnnouncement`, or
-`CourseInfo` (carousel variant), the new
+`EstimatedSalary`, `LearningVideo` or `SpecialAnnouncement`, the new
 `scripts/schema_ecommerce_validate.py` will emit a `Critical` finding.
+Since v2.6.3 `Course` is not flagged: Google retired Course Info, which
+has no type of its own, and Course list is still live.
 
 **Action:** consult `skills/seo-schema/references/deprecated-types-2024-2026.md`
 for the recommended replacement per type. If you need to keep the
@@ -161,20 +159,22 @@ We considered but ultimately did **not** break the following:
 
 ## How to upgrade
 
-Caution: Prefer downloading, inspecting, then running remote scripts; the pipe-to-shell form below is the less-safe convenience option.
+Clone the release tag, inspect `install.sh`, and run it locally:
 
 ```bash
-# Pull v2.0.0
-curl -fsSL https://raw.githubusercontent.com/AgriciDaniel/claude-seo/main/install.sh | bash
+# Clone the pinned release tag, review install.sh, then run
+git clone --depth 1 --branch v3.0.1 https://github.com/AgriciDaniel/claude-seo.git
+cat claude-seo/install.sh
+bash claude-seo/install.sh
 
 # Verify the new requirements pin landed
-pip install -r requirements.txt
+pip install -r claude-seo/requirements.txt
 
 # Confirm Playwright Chromium is installed (used by render_page)
 playwright install chromium
 
 # Verify manifest consistency
-python3 -m pytest tests/test_manifest_consistency.py -v
+python3 -m pytest claude-seo/tests/test_manifest_consistency.py -v
 ```
 
 That's it. The first time you run anything that touches
